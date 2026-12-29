@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme {
+  --color-chassis: #0b0e11;
+  --color-instrument: #12171d;
+  --color-bezel: #181f27;
+  --color-bezel-hover: #1f2833;
+  --color-divider: #26313e;
+  --color-divider-strong: #334155;
+
+  --color-ink: #edf2f7;
+  --color-ink-secondary: #94a3b8;
+  --color-ink-muted: #64748b;
+
+  --color-nominal: #10b981;
+  --color-caution: #f59e0b;
+  --color-critical: #ef4444;
+  --color-nav: #38bdf8;
+
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: #0b0e11;
+    color: #edf2f7;
+    font-family: var(--font-sans);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.avionics-panel {
+  background: linear-gradient(180deg, #141a21 0%, #10151b 100%);
+  border: 1px solid #26313e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.avionics-btn {
+  background: linear-gradient(180deg, #1c242e 0%, #151b23 100%);
+  border: 1px solid #2d3a4a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 1px rgba(0, 0, 0, 0.4);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.avionics-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #242e3b 0%, #1a222b 100%);
+  border-color: #425368;
+}
+
+.avionics-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.avionics-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.windscreen-blur-transition {
+  transition: filter 180ms ease, opacity 180ms ease;
+}
+
+.windscreen-heads-down {
+  filter: blur(10px) brightness(0.25) saturate(0.7);
+}
+
+.hazard-pulse {
+  animation: hazardPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes hazardPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.critical-strobe {
+  animation: criticalStrobe 0.65s steps(2, start) infinite;
+}
+
+@keyframes criticalStrobe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Custom thin matte scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0e11;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #26313e;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}

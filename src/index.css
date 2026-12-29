@@ -73,15 +73,11 @@
 }
 
 .gaze-fuzzy {
-  filter: blur(5.5px) brightness(0.76) saturate(0.85);
+  filter: blur(4.8px) brightness(0.82) saturate(0.88);
 }
 
 .gaze-sharp {
   filter: blur(0px) brightness(1) saturate(1);
-}
-
-.windscreen-heads-down {
-  filter: blur(8px) brightness(0.42) saturate(0.72);
 }
 
 .avionics-btn {

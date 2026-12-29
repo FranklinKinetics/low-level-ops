@@ -1,5 +1,11 @@
 import { Eye, Flag, Mic, Pause, Play, Volume2, VolumeX } from 'lucide-react';
-import type { AltitudeMode, DifficultyMode, InputMode, TimeCompression } from '../engine/types';
+import type {
+  AltitudeMode,
+  DifficultyMode,
+  FocusZone,
+  InputMode,
+  TimeCompression,
+} from '../engine/types';
 
 interface TopBarProps {
   routeName: string;
@@ -12,6 +18,9 @@ interface TopBarProps {
   muted: boolean;
   paused: boolean;
   voiceListening: boolean;
+  focusZone?: FocusZone;
+  headsDownDurationSec?: number;
+  onReturnOutside?: () => void;
   onToggleTimeCompression: () => void;
   onToggleInputMode: () => void;
   onToggleAltitudeMode: () => void;
@@ -37,6 +46,9 @@ export function TopBar({
   muted,
   paused,
   voiceListening,
+  focusZone = 'outside',
+  headsDownDurationSec = 0,
+  onReturnOutside,
   onToggleTimeCompression,
   onToggleInputMode,
   onToggleAltitudeMode,
@@ -44,8 +56,11 @@ export function TopBar({
   onTogglePause,
   onEndDebrief,
 }: TopBarProps) {
+  const isInside = focusZone !== 'outside';
+  const tunneling = isInside && headsDownDurationSec >= 6.0;
+
   return (
-    <header className="h-11 shrink-0 border-b border-[#26313E] bg-[#0E1318] px-2 sm:px-3 flex items-center justify-between gap-1.5 overflow-hidden safe-px">
+    <header className="h-11 shrink-0 border-b border-[#26313E] bg-[#0E1318] px-2 sm:px-3 flex items-center justify-between gap-1.5 overflow-hidden safe-px z-40">
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink">
         <span className="hidden lg:inline font-mono text-xs font-bold tracking-[0.14em] text-[#EDF2F7] shrink-0">
           LOW-LEVEL OPS
@@ -62,6 +77,24 @@ export function TopBar({
         >
           {difficulty}
         </span>
+        {isInside && (
+          <button
+            id="btn-topbar-focus"
+            type="button"
+            onClick={onReturnOutside}
+            title="Click or press ESC to snap eyes back outside"
+            className={`px-2 py-0.5 rounded border font-mono text-[9.5px] sm:text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 tabular-nums ${
+              tunneling
+                ? 'bg-[#3B1215] border-[#EF4444] text-[#FCA5A5] critical-strobe'
+                : 'bg-[#2B1F0A] border-[#F59E0B] text-[#FDE68A]'
+            }`}
+          >
+            <Eye className="w-3 h-3 shrink-0" />
+            <span>
+              EYES: {focusZone.toUpperCase()} · {headsDownDurationSec.toFixed(1)}s
+            </span>
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

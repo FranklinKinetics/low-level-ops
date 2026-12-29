@@ -255,7 +255,7 @@ export function HarvardPanel({
       : 180;
 
   const clusterBlurClass = (zone: FocusZone) =>
-    fz === zone ? 'gaze-sharp ring-2 ring-[#38BDF8]/80 z-10' : 'gaze-fuzzy hover:brightness-90 cursor-pointer';
+    fz === zone ? 'gaze-sharp ring-2 ring-[#38BDF8]/85 z-10' : 'gaze-fuzzy hover:brightness-95 cursor-pointer';
 
   const handleClusterClick = (zone: FocusZone) => {
     if (fz !== zone) {
@@ -625,10 +625,10 @@ export function HarvardPanel({
   return (
     <section
       aria-label="CT-156 Harvard II Instrument Panel"
-      className="shrink-0 harvard-panel-plate safe-pb relative"
+      className="absolute bottom-0 left-1/2 -translate-x-1/2 z-20 w-full md:w-[70%] lg:w-[74%] max-w-[1040px] harvard-panel-plate md:rounded-t-2xl md:border-x-2 md:border-t-2 md:border-[#14181d] md:shadow-[0_-10px_30px_rgba(0,0,0,0.65)] safe-pb"
     >
       {/* Desktop / Landscape (>= md): 3 side-by-side Harvard II fuzzy-until-focused clusters */}
-      <div className="hidden md:grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.65fr)_minmax(0,1.08fr)] gap-1.5 lg:gap-2 p-1.5 lg:p-2 max-w-[1440px] mx-auto">
+      <div className="hidden md:grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.65fr)_minmax(0,1.08fr)] gap-1.5 lg:gap-2 p-1.5 lg:p-2">
         {renderCommsCluster(false)}
         {renderFlightCluster(false)}
         {renderSystemsCluster(false)}

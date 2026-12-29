@@ -61,10 +61,12 @@ export function FlightControls({
   const kneeboardLocked = snapshot.kneeboardLockedRemainingSec > 0;
   const mapOpen = snapshot.focusZone === 'map';
 
-  if (mapOpen) return null;
-
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 px-2.5 sm:px-4 flex items-end justify-between z-20">
+    <div
+      className={`pointer-events-none absolute inset-x-0 bottom-[58px] md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
+        mapOpen ? 'hidden md:flex' : 'flex'
+      }`}
+    >
       {/* Left side: Translucent Throttle Lever + optional Voice PTT button */}
       <div className="flex items-end gap-2 pointer-events-auto">
         <div className="flex flex-col items-center gap-1">
@@ -96,7 +98,7 @@ export function FlightControls({
             onPointerCancel={() => {
               thrActiveRef.current = false;
             }}
-            className="relative w-10 h-24 sm:h-28 rounded-full bg-[#0B0E11]/62 border border-[#475569]/75 backdrop-blur-sm cursor-ns-resize touch-none"
+            className="relative w-8 lg:w-10 h-22 lg:h-28 rounded-full bg-[#0B0E11]/62 border border-[#475569]/75 backdrop-blur-sm cursor-ns-resize touch-none"
           >
             {/* 240 kt nominal detent mark (~64%) */}
             <div
@@ -106,7 +108,7 @@ export function FlightControls({
             />
             {/* Lever knob */}
             <div
-              className="absolute left-1/2 -translate-x-1/2 w-8 h-4 rounded-sm bg-[#334155] border border-[#CBD5E1] shadow-md"
+              className="absolute left-1/2 -translate-x-1/2 w-7 lg:w-8 h-3.5 lg:h-4 rounded-sm bg-[#334155] border border-[#CBD5E1] shadow-md"
               style={{ bottom: `calc(${snapshot.throttlePct}% - 8px)` }}
             />
           </div>
@@ -127,7 +129,7 @@ export function FlightControls({
             }}
             onPointerCancel={onPttStop}
             onPointerLeave={onPttStop}
-            className={`w-12 h-12 rounded-full border-2 font-mono text-[9px] font-bold flex flex-col items-center justify-center touch-none cursor-pointer shadow-lg ${
+            className={`w-11 h-11 lg:w-12 lg:h-12 rounded-full border-2 font-mono text-[9px] font-bold flex flex-col items-center justify-center touch-none cursor-pointer shadow-lg ${
               snapshot.voiceListening
                 ? 'bg-[#10B981] border-[#A7F3D0] text-[#04140d] scale-105'
                 : 'bg-[#0B0E11]/78 border-[#38BDF8] text-[#7DD3FC]'
@@ -139,69 +141,77 @@ export function FlightControls({
         )}
       </div>
 
-      {/* Center-bottom Pull-Up VFR Map Tab (Desktop & Landscape; portrait mobile also has tab in bottom bar) */}
-      <button
-        id="btn-pull-vfr-map"
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenMap();
-        }}
-        className={`pointer-events-auto hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-mono text-[10.5px] font-bold backdrop-blur-sm cursor-pointer shadow-lg transition ${
-          kneeboardLocked
-            ? 'bg-[#3B1215]/90 border-[#EF4444] text-[#FCA5A5]'
-            : 'bg-[#0B0E11]/78 border-[#F59E0B]/85 text-[#FDE68A] hover:bg-[#1E252E]'
-        }`}
-      >
-        {kneeboardLocked ? (
-          <>
-            <Lock className="w-3.5 h-3.5" />
-            MAP LOCKED ({Math.ceil(snapshot.kneeboardLockedRemainingSec)}s)
-          </>
-        ) : (
-          <>
-            <Map className="w-3.5 h-3.5" />
-            [M] VFR MAP &amp; CARD
-          </>
-        )}
-      </button>
-
-      {/* Right side: Smooth Spring-Centered Virtual Flight Stick */}
-      <div className="pointer-events-auto flex flex-col items-center gap-1">
-        <div className="font-mono text-[9px] font-bold text-[#EDF2F7] bg-[#0B0E11]/75 px-1.5 py-0.5 rounded">
-          STICK
-        </div>
-        <div
-          ref={stickRef}
-          id="control-stick"
-          role="application"
-          aria-label="Virtual Flight Stick (drag to pitch and bank)"
-          onPointerDown={(e) => {
+      {/* Right side: Held-Up VFR Map toggle pill + Spring-Centered Virtual Flight Stick */}
+      <div className="pointer-events-auto flex flex-col items-end gap-2">
+        <button
+          id="btn-pull-vfr-map"
+          type="button"
+          onClick={(e) => {
             e.stopPropagation();
-            stickActiveRef.current = true;
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-            updateStick(e.clientX, e.clientY);
+            onOpenMap();
           }}
-          onPointerMove={(e) => {
-            if (!stickActiveRef.current) return;
-            e.stopPropagation();
-            updateStick(e.clientX, e.clientY);
-          }}
-          onPointerUp={resetStick}
-          onPointerCancel={resetStick}
-          className="relative w-22 h-22 sm:w-24 sm:h-24 rounded-full bg-[#0B0E11]/60 border border-[#475569]/75 backdrop-blur-sm touch-none cursor-grab active:cursor-grabbing"
+          className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[9.5px] lg:text-[10px] font-bold backdrop-blur-sm cursor-pointer shadow-lg transition whitespace-nowrap ${
+            kneeboardLocked
+              ? 'bg-[#3B1215]/90 border-[#EF4444] text-[#FCA5A5]'
+              : mapOpen
+                ? 'bg-[#0C2B22]/90 border-[#10B981] text-[#6EE7B7] hover:bg-[#113d30]'
+                : 'bg-[#0B0E11]/82 border-[#F59E0B]/90 text-[#FDE68A] hover:bg-[#1E252E]'
+          }`}
         >
-          {/* Crosshair guides */}
-          <div className="absolute inset-x-3 top-1/2 h-px bg-[#64748B]/40 -translate-y-1/2 pointer-events-none" />
-          <div className="absolute inset-y-3 left-1/2 w-px bg-[#64748B]/40 -translate-x-1/2 pointer-events-none" />
-          {/* Stick knob */}
+          {kneeboardLocked ? (
+            <>
+              <Lock className="w-3 h-3" />
+              LOCK ({Math.ceil(snapshot.kneeboardLockedRemainingSec)}s)
+            </>
+          ) : mapOpen ? (
+            <>
+              <Map className="w-3 h-3" />
+              [M] LOWER
+            </>
+          ) : (
+            <>
+              <Map className="w-3 h-3" />
+              [M] VFR MAP
+            </>
+          )}
+        </button>
+
+        <div className="flex flex-col items-center gap-1">
+          <div className="font-mono text-[9px] font-bold text-[#EDF2F7] bg-[#0B0E11]/75 px-1.5 py-0.5 rounded">
+            STICK
+          </div>
           <div
-            className="absolute w-9 h-9 rounded-full bg-[#1E293B]/95 border-2 border-[#38BDF8] shadow-lg pointer-events-none -translate-x-1/2 -translate-y-1/2"
-            style={{
-              left: `${50 + knob.x * 34}%`,
-              top: `${50 + knob.y * 34}%`,
+            ref={stickRef}
+            id="control-stick"
+            role="application"
+            aria-label="Virtual Flight Stick (drag to pitch and bank)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              stickActiveRef.current = true;
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              updateStick(e.clientX, e.clientY);
             }}
-          />
+            onPointerMove={(e) => {
+              if (!stickActiveRef.current) return;
+              e.stopPropagation();
+              updateStick(e.clientX, e.clientY);
+            }}
+            onPointerUp={resetStick}
+            onPointerCancel={resetStick}
+            className="relative w-19 h-19 lg:w-24 lg:h-24 rounded-full bg-[#0B0E11]/60 border border-[#475569]/75 backdrop-blur-sm touch-none cursor-grab active:cursor-grabbing"
+          >
+            {/* Crosshair guides */}
+            <div className="absolute inset-x-3 top-1/2 h-px bg-[#64748B]/40 -translate-y-1/2 pointer-events-none" />
+            <div className="absolute inset-y-3 left-1/2 w-px bg-[#64748B]/40 -translate-x-1/2 pointer-events-none" />
+            {/* Stick knob */}
+            <div
+              className="absolute w-7 h-7 lg:w-9 lg:h-9 rounded-full bg-[#1E293B]/95 border-2 border-[#38BDF8] shadow-lg pointer-events-none -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${50 + knob.x * 34}%`,
+                top: `${50 + knob.y * 34}%`,
+              }}
+            />
+          </div>
         </div>
       </div>
     </div>

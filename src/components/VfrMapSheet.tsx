@@ -1,6 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Eye, Layers, Lock } from 'lucide-react';
+import { AlertTriangle, Check, Compass, Eye, Layers, Lock } from 'lucide-react';
 import { buildLegTickPoints } from '../engine/geo';
 import { formatSimTime } from '../engine/ScoringEngine';
 import type { FiveTSubItems, NextLegSubItems, SimSnapshot } from '../engine/types';
@@ -13,6 +13,17 @@ interface VfrMapSheetProps {
   onAdvanceNextLeg: (item?: keyof NextLegSubItems) => void;
 }
 
+function getLegBounds(
+  start: { lat: number; lng: number },
+  end: { lat: number; lng: number },
+  pad = 0.045,
+): [[number, number], [number, number]] {
+  return [
+    [Math.min(start.lng, end.lng) - pad, Math.min(start.lat, end.lat) - pad * 0.8],
+    [Math.max(start.lng, end.lng) + pad, Math.max(start.lat, end.lat) + pad * 0.8],
+  ];
+}
+
 export function VfrMapSheet({
   snapshot,
   onClose,
@@ -23,7 +34,10 @@ export function VfrMapSheet({
   const mapElRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const northArrowRef = useRef<HTMLDivElement | null>(null);
   const [layerMode, setLayerMode] = useState<'topo' | 'sat'>('topo');
+  const [orientation, setOrientation] = useState<'track-up' | 'north-up'>('track-up');
+  const [mobileTab, setMobileTab] = useState<'map' | 'card'>('map');
   const [mapError, setMapError] = useState(false);
 
   const visible = snapshot.focusZone === 'map';
@@ -32,14 +46,15 @@ export function VfrMapSheet({
   const leg1 = snapshot.route.legs[0];
   const leg2 = snapshot.route.legs[1];
   const tpDenial = snapshot.visualDenial?.active && snapshot.visualDenial.target === 'tpSmall';
+  const targetBearing = orientation === 'track-up' ? currentLeg.plannedTrackDeg : 0;
 
   useEffect(() => {
     if (!visible || locked || !mapElRef.current) return;
 
     let map: maplibregl.Map | null = null;
     try {
-      const centerLat = (leg1.startPoint.lat + leg2.endPoint.lat) / 2;
-      const centerLng = (leg1.startPoint.lng + leg2.endPoint.lng) / 2;
+      const centerLat = (currentLeg.startPoint.lat + currentLeg.endPoint.lat) / 2;
+      const centerLng = (currentLeg.startPoint.lng + currentLeg.endPoint.lng) / 2;
 
       const ticksL1 = buildLegTickPoints(leg1.startPoint, leg1.plannedTrackDeg, leg1.durationSec, leg1.distanceNm);
       const ticksL2 = buildLegTickPoints(leg2.startPoint, leg2.plannedTrackDeg, leg2.durationSec, leg2.distanceNm);
@@ -52,18 +67,16 @@ export function VfrMapSheet({
         { label: `TP2: ${leg2.turnPoint.name}`, color: '#16a34a', point: leg2.endPoint },
       ];
 
-      const lats = [leg1.startPoint.lat, leg1.endPoint.lat, leg2.endPoint.lat];
-      const lngs = [leg1.startPoint.lng, leg1.endPoint.lng, leg2.endPoint.lng];
+      const initBearing = orientation === 'track-up' ? currentLeg.plannedTrackDeg : 0;
+      const activeBounds = getLegBounds(currentLeg.startPoint, currentLeg.endPoint);
 
       map = new maplibregl.Map({
         container: mapElRef.current,
         interactive: true,
         attributionControl: false,
-        bounds: [
-          [Math.min(...lngs) - 0.06, Math.min(...lats) - 0.04],
-          [Math.max(...lngs) + 0.06, Math.max(...lats) + 0.04],
-        ],
-        fitBoundsOptions: { padding: 42 },
+        bearing: initBearing,
+        bounds: activeBounds,
+        fitBoundsOptions: { padding: 36, bearing: initBearing },
         style: {
           version: 8,
           sources: {
@@ -101,7 +114,7 @@ export function VfrMapSheet({
           ],
         },
         center: [centerLng, centerLat],
-        zoom: 9.8,
+        zoom: 10.2,
       });
 
       // Add crisp HTML label markers
@@ -110,7 +123,7 @@ export function VfrMapSheet({
         el.textContent = wp.label;
         el.style.cssText = `
           font-family: 'JetBrains Mono', monospace;
-          font-size: 9.5px;
+          font-size: 9px;
           font-weight: 700;
           color: #0f172a;
           background: rgba(255,255,255,0.94);
@@ -120,7 +133,7 @@ export function VfrMapSheet({
           white-space: nowrap;
           box-shadow: 0 1px 3px rgba(0,0,0,0.3);
           pointer-events: none;
-          transform: translateY(-12px);
+          transform: translateY(-10px);
         `;
         new maplibregl.Marker({ element: el, anchor: 'bottom' })
           .setLngLat([wp.point.lng, wp.point.lat])
@@ -134,7 +147,7 @@ export function VfrMapSheet({
         el.textContent = tk.label;
         el.style.cssText = `
           font-family: 'JetBrains Mono', monospace;
-          font-size: 8.5px;
+          font-size: 8px;
           font-weight: 700;
           color: #9d174d;
           background: rgba(255,255,255,0.9);
@@ -148,10 +161,15 @@ export function VfrMapSheet({
           .addTo(map);
       }
 
-      // Sync projected SVG vector overlay directly to MapLibre camera (bypasses GeoJSON worker issues!)
+      // Sync projected SVG vector overlay directly to MapLibre camera (automatically rotates with bearing!)
       const syncOverlay = () => {
         const svg = svgRef.current;
         if (!svg || !map) return;
+
+        if (northArrowRef.current) {
+          northArrowRef.current.style.transform = `rotate(${(-map.getBearing()).toFixed(1)}deg)`;
+        }
+
         const p = (pt: { lat: number; lng: number }) => map!.project([pt.lng, pt.lat]);
 
         const l1s = p(leg1.startPoint);
@@ -198,10 +216,10 @@ export function VfrMapSheet({
           const c = document.createElementNS(ns, 'circle');
           c.setAttribute('cx', pt.x.toFixed(1));
           c.setAttribute('cy', pt.y.toFixed(1));
-          c.setAttribute('r', '6.5');
+          c.setAttribute('r', '6');
           c.setAttribute('fill', wp.color);
           c.setAttribute('stroke', '#ffffff');
-          c.setAttribute('stroke-width', '2.2');
+          c.setAttribute('stroke-width', '2');
           svg.appendChild(c);
         }
       };
@@ -226,6 +244,36 @@ export function VfrMapSheet({
     };
   }, [visible, locked, snapshot.route.id]);
 
+  // Smoothly re-orient map between TRACK-UP (active leg) and NORTH-UP without rebuilding
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    try {
+      const activeBounds = getLegBounds(currentLeg.startPoint, currentLeg.endPoint);
+      map.fitBounds(activeBounds, {
+        padding: 36,
+        bearing: targetBearing,
+        duration: 320,
+      });
+    } catch {
+      // Ignore transient animation errors
+    }
+  }, [orientation, currentLeg.legNumber, currentLeg.plannedTrackDeg, targetBearing]);
+
+  // Resize MapLibre when switching mobile tabs back to map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mobileTab !== 'map') return;
+    const id = requestAnimationFrame(() => {
+      try {
+        map.resize();
+      } catch {
+        // Ignore
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [mobileTab]);
+
   // Toggle topo / sat visibility without rebuilding map
   useEffect(() => {
     const map = mapRef.current;
@@ -241,82 +289,157 @@ export function VfrMapSheet({
   if (!visible) return null;
 
   return (
-    <div
-      id="vfr-map-sheet"
-      className="fixed inset-x-0 bottom-0 top-[76px] z-40 flex flex-col bg-[#0B0E11]/92 backdrop-blur-sm border-t-2 border-[#F59E0B] shadow-2xl safe-pb"
-    >
-      {/* Top Kneeboard Header */}
-      <div className="shrink-0 h-10 px-3 flex items-center justify-between bg-[#141A21] border-b border-[#26313E]">
-        <div className="flex items-center gap-2 font-mono text-[11px] font-bold">
-          <span className="text-[#F59E0B]">VFR MAP &amp; KNEEBOARD</span>
-          <span className="text-[#64748B] hidden sm:inline">|</span>
-          <span
-            className={`tabular-nums ${
-              snapshot.headsDownDurationSec >= 6 ? 'text-[#EF4444]' : 'text-[#FDE68A]'
-            }`}
-          >
-            {snapshot.headsDownDurationSec.toFixed(1)}s (2× DRIFT)
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {!locked && (
-            <button
-              type="button"
-              onClick={() => setLayerMode((m) => (m === 'topo' ? 'sat' : 'topo'))}
-              className="avionics-btn px-2 py-1 rounded font-mono text-[10px] font-semibold text-[#38BDF8] flex items-center gap-1 cursor-pointer"
+    <div className="fixed inset-0 top-11 z-30 pointer-events-none">
+      <div
+        id="vfr-map-sheet"
+        className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[60px] w-[94vw] h-[54dvh] max-h-[430px] md:left-auto md:translate-x-0 md:right-3 lg:right-6 md:bottom-[148px] md:w-[min(60vw,650px)] md:h-[min(56dvh,420px)] rounded-lg border-2 border-[#c9bba0]/80 bg-[#10151B]/95 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden"
+      >
+        {/* Top Held-Up Chart Header */}
+        <div className="shrink-0 h-9 px-2.5 flex items-center justify-between gap-1.5 bg-[#141A21] border-b border-[#26313E]">
+          <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold min-w-0">
+            <span className="text-[#F59E0B] truncate">VFR MAP</span>
+            <span
+              className={`tabular-nums hidden sm:inline ${
+                snapshot.headsDownDurationSec >= 6 ? 'text-[#EF4444]' : 'text-[#FDE68A]'
+              }`}
             >
-              <Layers className="w-3 h-3" />
-              {layerMode === 'topo' ? 'TOPO → SAT' : 'SAT → TOPO'}
-            </button>
-          )}
-          <button
-            id="btn-eyes-up"
-            type="button"
-            onClick={onClose}
-            className="px-2.5 py-1 rounded bg-[#10B981]/20 border border-[#10B981] text-[#6EE7B7] font-mono text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            [ESC] EYES OUT
-          </button>
-        </div>
-      </div>
-
-      {locked ? (
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md bg-[#2B1416] border-2 border-[#EF4444] rounded-md p-5 text-center font-mono">
-            <Lock className="w-7 h-7 text-[#EF4444] mx-auto mb-2" />
-            <div className="text-base font-bold text-[#FCA5A5]">
-              VFR MAP LOCKED ({Math.ceil(snapshot.kneeboardLockedRemainingSec)}s)
-            </div>
-            <p className="text-xs text-[#CBD5E1] font-sans mt-2 leading-relaxed">
-              Leg 1 Next Leg Prep was skipped — recovering chart &amp; flight log. Eyes outside and
-              turn toward {String(currentLeg.plannedTrackDeg).padStart(3, '0')}°.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1.45fr_1fr] overflow-hidden">
-          {/* Interactive Top-Down Map (NO GPS aircraft dot!) */}
-          <div className="relative min-h-[220px] bg-[#dfd8c8] border-b md:border-b-0 md:border-r border-[#26313E] overflow-hidden">
-            <div ref={mapElRef} id="vfr-map-canvas" className="w-full h-full" />
-            {/* Projected SVG Route Overlay (solid Leg 1, dashed Leg 2, 30s timing ticks, waypoint circles) */}
-            <svg
-              ref={svgRef}
-              id="vfr-map-route-svg"
-              className="absolute inset-0 w-full h-full pointer-events-none z-[1]"
-            />
-            {mapError && (
-              <div className="absolute inset-0 flex items-center justify-center p-4 bg-[#dfd8c8] text-[#111827] font-mono text-xs text-center z-[2]">
-                Map tiles unavailable offline — use flight card bearings &amp; timing splits on right.
+              {snapshot.headsDownDurationSec.toFixed(1)}s
+            </span>
+            {/* Mobile MAP / FLOW CARD switch */}
+            {!locked && (
+              <div className="flex md:hidden items-center rounded border border-[#334155] overflow-hidden ml-1">
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('map')}
+                  className={`px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                    mobileTab === 'map' ? 'bg-[#38BDF8] text-[#071119]' : 'bg-[#0B0E11] text-[#94A3B8]'
+                  }`}
+                >
+                  MAP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('card')}
+                  className={`px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                    mobileTab === 'card' ? 'bg-[#38BDF8] text-[#071119]' : 'bg-[#0B0E11] text-[#94A3B8]'
+                  }`}
+                >
+                  CARD
+                </button>
               </div>
             )}
-            <div className="absolute top-2 left-2 px-2 py-1 rounded bg-[#0B0E11]/82 text-[#FDE68A] font-mono text-[9.5px] pointer-events-none z-[3]">
-              NO GPS DOT · CORRELATE BY EYE (PINCH/DRAG TO PAN)
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {!locked && (
+              <>
+                <button
+                  id="btn-map-orient"
+                  type="button"
+                  onClick={() =>
+                    setOrientation((o) => (o === 'track-up' ? 'north-up' : 'track-up'))
+                  }
+                  title="Toggle map orientation between direction of travel (Track-Up) and North-Up"
+                  className={`avionics-btn px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                    orientation === 'track-up'
+                      ? 'text-[#FDE68A] border-[#F59E0B]/70'
+                      : 'text-[#CBD5E1] border-[#334155]'
+                  }`}
+                >
+                  <Compass className="w-3 h-3 shrink-0" />
+                  {orientation === 'track-up'
+                    ? `TRK UP ${String(currentLeg.plannedTrackDeg).padStart(3, '0')}°`
+                    : 'NORTH UP 000°'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayerMode((m) => (m === 'topo' ? 'sat' : 'topo'))}
+                  className="avionics-btn px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold text-[#38BDF8] flex items-center gap-1 cursor-pointer"
+                >
+                  <Layers className="w-3 h-3 shrink-0" />
+                  {layerMode === 'topo' ? 'SAT' : 'TOPO'}
+                </button>
+              </>
+            )}
+            <button
+              id="btn-eyes-up"
+              type="button"
+              onClick={onClose}
+              className="px-2 py-0.5 rounded bg-[#10B981]/20 border border-[#10B981] text-[#6EE7B7] font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">[ESC]</span> OUT
+            </button>
+          </div>
+        </div>
+
+        {locked ? (
+          <div className="flex-1 flex items-center justify-center p-4">
+            <div className="max-w-md bg-[#2B1416] border-2 border-[#EF4444] rounded-md p-4 text-center font-mono">
+              <Lock className="w-6 h-6 text-[#EF4444] mx-auto mb-1.5" />
+              <div className="text-sm font-bold text-[#FCA5A5]">
+                VFR MAP LOCKED ({Math.ceil(snapshot.kneeboardLockedRemainingSec)}s)
+              </div>
+              <p className="text-[11px] text-[#CBD5E1] font-sans mt-1.5 leading-relaxed">
+                Leg 1 Next Leg Prep was skipped — recovering chart &amp; flight log. Eyes outside and
+                turn toward {String(currentLeg.plannedTrackDeg).padStart(3, '0')}°.
+              </p>
             </div>
           </div>
+        ) : (
+          <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1.25fr_1fr] overflow-hidden">
+            {/* Interactive Top-Down Map (NO GPS aircraft dot!) */}
+            <div
+              className={`relative min-h-[180px] bg-[#dfd8c8] md:border-r border-[#26313E] overflow-hidden ${
+                mobileTab === 'map' ? 'block' : 'hidden md:block'
+              }`}
+            >
+              <div ref={mapElRef} id="vfr-map-canvas" className="w-full h-full" />
+              {/* Projected SVG Route Overlay (solid Leg 1, dashed Leg 2, 30s timing ticks, waypoint circles) */}
+              <svg
+                ref={svgRef}
+                id="vfr-map-route-svg"
+                className="absolute inset-0 w-full h-full pointer-events-none z-[1]"
+              />
+              {mapError && (
+                <div className="absolute inset-0 flex items-center justify-center p-4 bg-[#dfd8c8] text-[#111827] font-mono text-xs text-center z-[2]">
+                  Map tiles unavailable offline — use flight card bearings &amp; timing splits on right.
+                </div>
+              )}
 
-          {/* Clipped Paper Kneeboard Flow Card */}
-          <div className="overflow-y-auto p-3 bg-[#10151B] space-y-3 font-mono text-[11px]">
+              {/* Direction-of-Travel Top Indicator */}
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#0B0E11]/85 border border-[#334155] text-[#FDE68A] font-mono text-[9px] font-bold tracking-[0.06em] whitespace-nowrap pointer-events-none z-[3]">
+                {orientation === 'track-up'
+                  ? `▲ TRAVEL ${String(currentLeg.plannedTrackDeg).padStart(3, '0')}°`
+                  : '▲ NORTH 000°'}
+              </div>
+
+              {/* Rotating North Arrow Compass Badge */}
+              <div
+                id="map-north-arrow"
+                className="absolute top-2 right-2 w-8 h-8 rounded-full bg-[#0B0E11]/86 border border-[#94A3B8]/80 flex items-center justify-center shadow pointer-events-none z-[3]"
+                title="True North Indicator"
+              >
+                <div
+                  ref={northArrowRef}
+                  className="flex flex-col items-center leading-none"
+                  style={{ transform: `rotate(${-targetBearing}deg)` }}
+                >
+                  <span className="text-[7px] text-[#EF4444] -mb-0.5">▲</span>
+                  <span className="font-mono text-[8.5px] font-bold text-[#EDF2F7]">N</span>
+                </div>
+              </div>
+
+              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/80 text-[#CBD5E1] font-mono text-[8.5px] pointer-events-none z-[3]">
+                NO GPS DOT · DRAG/PINCH
+              </div>
+            </div>
+
+            {/* Clipped Paper Kneeboard Flow Card */}
+            <div
+              className={`overflow-y-auto p-2.5 bg-[#10151B] space-y-2.5 font-mono text-[10.5px] ${
+                mobileTab === 'card' ? 'block' : 'hidden md:block'
+              }`}
+            >
             {/* Active Leg Header */}
             <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5 space-y-1">
               <div className="flex items-center justify-between text-[#38BDF8] font-bold">
@@ -485,8 +608,9 @@ export function VfrMapSheet({
               High = tiny cars/dots, no windows · Target = cows (no legs), windows resolve · Low = cow legs, framed panes, fast ground rush.
             </div>
           </div>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

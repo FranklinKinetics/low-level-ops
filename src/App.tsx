@@ -349,6 +349,9 @@ export default function App() {
         muted={snap.muted}
         paused={snap.paused}
         voiceListening={snap.voiceListening}
+        focusZone={snap.focusZone}
+        headsDownDurationSec={snap.headsDownDurationSec}
+        onReturnOutside={() => engine.setFocusZone('outside')}
         onToggleTimeCompression={() =>
           engine.setTimeCompression(snap.timeCompression === 1 ? 1.5 : 1)
         }
@@ -367,14 +370,29 @@ export default function App() {
         onEndDebrief={() => engine.abortToDebrief()}
       />
 
-      {/* Zone 1: Satellite 3D Windscreen + CT-156 Harvard II Canopy + Virtual Controls */}
-      <div className="flex-1 min-h-0 relative">
+      {/* Full-viewport CT-156 Harvard II Cockpit Stage */}
+      <div className="flex-1 min-h-0 relative overflow-hidden">
+        {/* Layer 1: Full-viewport Satellite 3D Windscreen + Open Bubble Canopy */}
         <Windscreen3D
           engine={engine}
           snapshot={snap}
           onAcknowledgeHazard={(id) => engine.acknowledgeHazard(id)}
           onReturnOutside={() => engine.setFocusZone('outside')}
         />
+
+        {/* Layer 2: Centered Tapered Harvard II Instrument Panel (flanked by open prairie on md+) */}
+        <HarvardPanel
+          snapshot={snap}
+          onFocusZone={(zone) => engine.setFocusZone(zone)}
+          onTriggerHack={() => engine.triggerHack()}
+          onTriggerHaa={() => engine.triggerHaaCheck()}
+          onCompleteGs={(mode) => engine.completeGsCheck(mode)}
+          onCheckGauge={(k) => engine.checkSystemsGauge(k)}
+          onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
+          onRespondRadio={(action) => engine.respondRadio(action)}
+        />
+
+        {/* Layer 3: Flanking Throttle & Virtual Stick Controls */}
         <FlightControls
           snapshot={snap}
           onStickChange={(x, y) => engine.setStickInput(x, y)}
@@ -385,30 +403,18 @@ export default function App() {
           onPttStart={() => voiceRef.current?.start()}
           onPttStop={() => voiceRef.current?.stop()}
         />
+
+        {/* Layer 4: Compact Held-Up VFR Map & Paper Flow Card */}
+        <VfrMapSheet
+          snapshot={snap}
+          onClose={() => engine.setFocusZone('outside')}
+          onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
+          onAdvanceTp={(item) => engine.advanceTpBrief(item)}
+          onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>
+            engine.advanceNextLegPrep(item)
+          }
+        />
       </div>
-
-      {/* Zone 2: CT-156 Harvard II Blue-Grey Instrument Panel (Fuzzy Unless Looking At It) */}
-      <HarvardPanel
-        snapshot={snap}
-        onFocusZone={(zone) => engine.setFocusZone(zone)}
-        onTriggerHack={() => engine.triggerHack()}
-        onTriggerHaa={() => engine.triggerHaaCheck()}
-        onCompleteGs={(mode) => engine.completeGsCheck(mode)}
-        onCheckGauge={(k) => engine.checkSystemsGauge(k)}
-        onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
-        onRespondRadio={(action) => engine.respondRadio(action)}
-      />
-
-      {/* Pull-Up Interactive Top-Down VFR Map & Clipped Paper Kneeboard */}
-      <VfrMapSheet
-        snapshot={snap}
-        onClose={() => engine.setFocusZone('outside')}
-        onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
-        onAdvanceTp={(item) => engine.advanceTpBrief(item)}
-        onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>
-          engine.advanceNextLegPrep(item)
-        }
-      />
     </div>
   );
 }

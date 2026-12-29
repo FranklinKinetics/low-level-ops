@@ -1,0 +1,19 @@
+{
+  "name": "LOW-LEVEL OPS",
+  "short_name": "LOW-LEVEL OPS",
+  "description": "CT-156 Harvard II Low-Level Visual Navigation & Cognitive Load Trainer",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0E11",
+  "theme_color": "#0B0E11",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

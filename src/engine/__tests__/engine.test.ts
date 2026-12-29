@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
+import { bearingAndDistanceNm, destinationPoint, projectOnLeg } from '../geo';
 import { getRouteById } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
@@ -11,16 +12,35 @@ function stepSeconds(engine: SimEngine, sec: number) {
   }
 }
 
-describe('SimEngine drift physics & penalties', () => {
-  it('doubles drift multiplier when Heads-Down drawer is open and multiplies 1.75x after 12s HAAL gap', () => {
+describe('Geodetic CYMJ routes & projection math', () => {
+  it('computes exact 12 NM route geometry and cross-track offsets', () => {
+    const route = getRouteById('buffalo-pound');
+    const l1 = route.legs[0];
+    const check = bearingAndDistanceNm(l1.startPoint, l1.endPoint);
+    expect(check.distanceNm).toBeCloseTo(12.0, 2);
+    expect(angleDiffDeg(check.bearingDeg, l1.plannedTrackDeg)).toBeCloseTo(0, 1);
+
+    const rightPt = destinationPoint(l1.gsPoint, (l1.plannedTrackDeg + 90) % 360, 0.75);
+    const proj = projectOnLeg(rightPt, l1.startPoint, l1.endPoint, l1.plannedTrackDeg);
+    expect(proj.alongTrackNm).toBeCloseTo(6.0, 1);
+    expect(proj.crossTrackNm).toBeCloseTo(0.75, 1);
+  });
+});
+
+describe('SimEngine gaze focus, stick physics & penalties', () => {
+  it('applies 1.35x drift on flight focus (resetting HAAL) and 2.0x on comms/systems/map', () => {
     const engine = new SimEngine();
-    engine.startSortie({ difficulty: 'crawl', route: getRouteById('red-river'), seed: 42 });
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('buffalo-pound'), seed: 42 });
     engine.stopLoop();
 
     expect(engine.getDriftMultiplier()).toBe(1.0);
-    engine.setDrawerTab('kneeboard');
-    expect(engine.getDriftMultiplier()).toBe(2.0);
+    stepSeconds(engine, 5);
+    engine.setFocusZone('flight');
+    expect(engine.getDriftMultiplier()).toBeCloseTo(1.35, 2);
+    expect(engine.getSnapshot().haalScanAgeSec).toBe(0);
 
+    engine.setFocusZone('map');
+    expect(engine.getDriftMultiplier()).toBe(2.0);
     stepSeconds(engine, 12.5);
     expect(engine.getDriftMultiplier()).toBeCloseTo(3.5, 2);
 
@@ -28,22 +48,48 @@ describe('SimEngine drift physics & penalties', () => {
     expect(snap.headsDownDurationSec).toBeGreaterThan(6.0);
     expect(snap.longestHaalGapSec).toBeGreaterThan(12.0);
 
-    // Close drawer, check tunneling logged in debrief
-    engine.setDrawerTab(null);
+    engine.setFocusZone('outside');
     engine.abortToDebrief();
     const debrief = engine.getSnapshot().debrief!;
     expect(debrief.events.some((e) => e.code === 'HEADS_DOWN_TUNNELING')).toBe(true);
     expect(debrief.penaltyPts).toBeGreaterThanOrEqual(8);
   });
 
-  it('applies 15s kneeboard lock and heading error when Leg 1 Next Leg Prep is skipped', () => {
+  it('banks, turns, pitches, climbs, and updates real lat/lng via smooth virtual stick & throttle', () => {
     const engine = new SimEngine();
-    const route = getRouteById('red-river');
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('caronport-transcanada'), seed: 11 });
+    engine.stopLoop();
+
+    const start = engine.getSnapshot();
+    engine.setStickInput(0.8, 0.7);
+    stepSeconds(engine, 4);
+    const banked = engine.getSnapshot();
+
+    expect(banked.bankDeg).toBeGreaterThan(15);
+    expect(banked.pitchDeg).toBeGreaterThan(3);
+    expect(banked.altitudeFt).toBeGreaterThan(start.altitudeFt + 30);
+    expect(Math.abs(angleDiffDeg(banked.headingDeg, start.headingDeg))).toBeGreaterThan(20);
+    expect(banked.lat).not.toBeCloseTo(start.lat, 4);
+    expect(banked.crossTrackNm).toBeGreaterThan(0.01);
+
+    // Release stick -> wings gently return toward level
+    engine.setStickInput(0, 0);
+    stepSeconds(engine, 2);
+    expect(Math.abs(engine.getSnapshot().bankDeg)).toBeLessThan(2);
+
+    // Throttle lever sets IAS & torque smoothly
+    engine.setThrottlePct(85);
+    expect(engine.getSnapshot().iasKts).toBeGreaterThan(255);
+    expect(engine.getSnapshot().torquePct).toBeGreaterThan(75);
+  });
+
+  it('applies 15s VFR map lock and heading error when Leg 1 Next Leg Prep is skipped', () => {
+    const engine = new SimEngine();
+    const route = getRouteById('buffalo-pound');
     engine.startSortie({ difficulty: 'crawl', route, seed: 10 });
     engine.stopLoop();
 
-    // Fly through Leg 1 without Next Leg Prep while holding altitude/speed nominal
-    for (let s = 0; s < 200; s++) {
+    for (let s = 0; s < 205; s++) {
       if (engine.getSnapshot().legNumber === 2) break;
       stepSeconds(engine, 1);
       engine.adjustThrottle(240 - engine.getSnapshot().iasKts);
@@ -59,7 +105,7 @@ describe('SimEngine drift physics & penalties', () => {
 
   it('transitions cleanly to Leg 2 when Leg 1 Next Leg Prep is completed', () => {
     const engine = new SimEngine();
-    const route = getRouteById('red-river');
+    const route = getRouteById('buffalo-pound');
     engine.startSortie({ difficulty: 'crawl', route, seed: 10 });
     engine.stopLoop();
 
@@ -88,7 +134,7 @@ describe('SimEngine drift physics & penalties', () => {
 describe('Chaos Engine & ScoringEngine triage rules', () => {
   it('triggers wind shift pulling GPS GS down (~218 kts) and skewing ground track in Run mode', () => {
     const engine = new SimEngine();
-    engine.startSortie({ difficulty: 'run', route: getRouteById('red-river'), seed: 1 });
+    engine.startSortie({ difficulty: 'run', route: getRouteById('buffalo-pound'), seed: 1 });
     engine.stopLoop();
 
     stepSeconds(engine, 44);
@@ -100,9 +146,8 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
   });
 
   it('awards Triage Bonus for compressing Ops Check to Fuel Only after disruption and beats late Full Ops Check', () => {
-    const route = getRouteById('red-river');
+    const route = getRouteById('buffalo-pound');
 
-    // Run A: Compress Ops Check to Fuel Only on time under Run disruption
     const smart = new SimEngine();
     smart.startSortie({ difficulty: 'run', route, seed: 7 });
     smart.stopLoop();
@@ -112,17 +157,16 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     stepSeconds(smart, 90);
     smart.adjustAltitude(500 - smart.getSnapshot().altitudeFt);
     smart.completeGsCheck('visual');
-    stepSeconds(smart, 20); // ~110s, after wind shift + factor radio + tower
+    stepSeconds(smart, 20);
     smart.completeOpsCheck('compressFuel');
-    stepSeconds(smart, 35); // ~145s
+    stepSeconds(smart, 35);
     smart.advanceTpBrief('fallbackBigMed');
-    stepSeconds(smart, 12); // ~157s
+    stepSeconds(smart, 12);
     smart.advanceNextLegPrep('nextTrack');
     smart.advanceNextLegPrep('nextSpeed');
     smart.advanceNextLegPrep('nextThreats');
     smart.abortToDebrief();
 
-    // Run B: Same timeline, but insists on Full Ops Check LATE (148s)
     const late = new SimEngine();
     late.startSortie({ difficulty: 'run', route, seed: 7 });
     late.stopLoop();
@@ -132,7 +176,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     stepSeconds(late, 90);
     late.adjustAltitude(500 - late.getSnapshot().altitudeFt);
     late.completeGsCheck('visual');
-    stepSeconds(late, 58); // ~148s (late ops check)
+    stepSeconds(late, 58);
     late.completeOpsCheck('full');
     late.advanceTpBrief('fallbackBigMed');
     late.advanceNextLegPrep('nextTrack');
@@ -150,14 +194,12 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
 
   it('penalizes answering a Non-Factor 126.7 call while altitude is outside 425-575 AGL', () => {
     const engine = new SimEngine();
-    engine.startSortie({ difficulty: 'run', route: getRouteById('red-river'), seed: 9 });
+    engine.startSortie({ difficulty: 'run', route: getRouteById('buffalo-pound'), seed: 9 });
     engine.stopLoop();
 
-    // Step until Leg 1 Non-Factor radio call at 152s
     stepSeconds(engine, 153);
     expect(engine.getSnapshot().activeRadio?.isFactor).toBe(false);
 
-    // Push altitude out of band (<425')
     engine.adjustAltitude(390 - engine.getSnapshot().altitudeFt);
     engine.respondRadio('position');
     engine.abortToDebrief();
@@ -169,7 +211,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
   });
 });
 
-describe('Voice PTT parser', () => {
+describe('Voice PTT & Visual / MSL altitude cues', () => {
   it('parses key aviation chair-fly phrases', () => {
     expect(parseVoiceCommand('hack stopwatch')[0]?.type).toBe('hack');
     expect(parseVoiceCommand('time turn track throttle talk')[0]?.type).toBe('fiveTAll');
@@ -178,12 +220,10 @@ describe('Voice PTT parser', () => {
     expect(parseVoiceCommand('traffic no factor')[0]?.type).toBe('radioIgnore');
     expect(parseVoiceCommand('tower spotted')[0]?.type).toBe('hazardAck');
   });
-});
 
-describe('Visual / MSL 500 AGL altitude cues', () => {
-  it('defaults to visual/MSL mode and derives AGL over undulating terrain', () => {
+  it('defaults to visual/MSL mode and derives AGL over undulating CYMJ terrain', () => {
     const engine = new SimEngine();
-    const route = getRouteById('foothill-valley');
+    const route = getRouteById('buffalo-pound');
     engine.startSortie({ difficulty: 'crawl', route, seed: 3 });
     engine.stopLoop();
 
@@ -192,13 +232,11 @@ describe('Visual / MSL 500 AGL altitude cues', () => {
     expect(startSnap.altitudeFt).toBeCloseTo(500, 1);
     expect(startSnap.mslAltitudeFt).toBeCloseTo(startSnap.terrainElevationFt + 500, 1);
 
-    // adjustAltitude moves Baro MSL directly and updates AGL
     const mslBefore = startSnap.mslAltitudeFt;
     engine.adjustAltitude(25);
     expect(engine.getSnapshot().mslAltitudeFt).toBeCloseTo(mslBefore + 25, 1);
     expect(engine.getSnapshot().altitudeFt).toBeCloseTo(525, 1);
 
-    // Advance downrange across Foothill Valley terrain undulations
     stepSeconds(engine, 45);
     const laterSnap = engine.getSnapshot();
     expect(Math.abs(laterSnap.terrainElevationFt - startSnap.terrainElevationFt)).toBeGreaterThan(5);
@@ -207,13 +245,11 @@ describe('Visual / MSL 500 AGL altitude cues', () => {
 
   it('produces visual-cue coaching callouts for low/high excursions in visual mode', () => {
     const engine = new SimEngine();
-    engine.startSortie({ difficulty: 'crawl', route: getRouteById('red-river'), seed: 4 });
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('rouleau-creek'), seed: 4 });
     engine.stopLoop();
 
-    // Sink low (<410' AGL)
     engine.adjustAltitude(-130);
     stepSeconds(engine, 2);
-    // Climb high (>610' AGL)
     engine.adjustAltitude(270);
     stepSeconds(engine, 2);
     engine.abortToDebrief();

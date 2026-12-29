@@ -2,19 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RadioAudio } from './audio/RadioAudio';
 import { parseVoiceCommand, VoicePTTController } from './audio/VoicePTT';
 import { DebriefScreen } from './components/DebriefScreen';
-import { HAALStrip } from './components/HAALStrip';
-import { HeadsDownDrawer } from './components/HeadsDownDrawer';
+import { FlightControls } from './components/FlightControls';
+import { HarvardPanel } from './components/HarvardPanel';
 import { PreFlightScreen } from './components/PreFlightScreen';
 import { TopBar } from './components/TopBar';
-import { Windscreen } from './components/Windscreen';
-import { WorkflowDeck } from './components/WorkflowDeck';
+import { VfrMapSheet } from './components/VfrMapSheet';
+import { Windscreen3D } from './components/Windscreen3D';
 import { getRouteById, pickRandomRoute } from './engine/routes';
 import { SimEngine } from './engine/SimEngine';
 import type {
   AltitudeMode,
   DifficultyMode,
-  DrawerTab,
   FiveTSubItems,
+  FocusZone,
   InputMode,
   NextLegSubItems,
   SimSnapshot,
@@ -31,6 +31,7 @@ export default function App() {
   const [snap, setSnap] = useState<SimSnapshot>(() => engine.getSnapshot());
   const [selectedRouteId, setSelectedRouteId] = useState<string>('random');
   const voiceRef = useRef<VoicePTTController | null>(null);
+  const heldKeysRef = useRef<Set<string>>(new Set());
 
   const dispatchVoiceActions = useCallback(
     (transcript: string) => {
@@ -92,13 +93,13 @@ export default function App() {
             engine.acknowledgeHazard();
             break;
           case 'openKneeboard':
-            engine.setDrawerTab('kneeboard');
+            engine.setFocusZone('map');
             break;
           case 'openSystems':
-            engine.setDrawerTab('systems');
+            engine.setFocusZone('systems');
             break;
           case 'eyesUp':
-            engine.setDrawerTab(null);
+            engine.setFocusZone('outside');
             break;
         }
       }
@@ -155,9 +156,28 @@ export default function App() {
     [],
   );
 
-  // Global cockpit hotkeys
+  // Global smooth stick/throttle keys + gaze focus hotkeys
   useEffect(() => {
-    if (snap.phase !== 'flying') return;
+    if (snap.phase !== 'flying') {
+      heldKeysRef.current.clear();
+      return;
+    }
+
+    const syncStickFromKeys = () => {
+      const k = heldKeysRef.current;
+      let sx = 0;
+      let sy = 0;
+      if (k.has('a') || k.has('arrowleft')) sx -= 1;
+      if (k.has('d') || k.has('arrowright')) sx += 1;
+      if (k.has('w') || k.has('arrowup')) sy += 1;
+      if (k.has('s') || k.has('arrowdown')) sy -= 1;
+      engine.setStickInput(sx, sy);
+    };
+
+    const toggleZone = (target: FocusZone) => {
+      const cur = engine.getSnapshot().focusZone;
+      engine.setFocusZone(cur === target ? 'outside' : target);
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -165,33 +185,36 @@ export default function App() {
 
       const key = e.key.toLowerCase();
 
-      // Hold Space for Voice PTT when in Voice Mode
+      // Hold Space for Voice PTT
       if (e.code === 'Space' && snap.inputMode === 'voice') {
         e.preventDefault();
-        if (!e.repeat) {
-          voiceRef.current?.start();
-        }
+        if (!e.repeat) voiceRef.current?.start();
         return;
       }
 
-      if (key === 'w' || e.key === 'ArrowUp') {
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         e.preventDefault();
-        engine.adjustAltitude(25);
-      } else if (key === 's' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        engine.adjustAltitude(-25);
-      } else if (key === 'a' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        engine.adjustHeading(-5);
-      } else if (key === 'd' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        engine.adjustHeading(5);
-      } else if (key === 'q') {
+        heldKeysRef.current.add(key);
+        syncStickFromKeys();
+        return;
+      }
+
+      if (key === 'q') {
         e.preventDefault();
         engine.adjustThrottle(-5);
       } else if (key === 'e') {
         e.preventDefault();
         engine.adjustThrottle(5);
+      } else if (key === 'f') {
+        toggleZone('flight');
+      } else if (key === 'c') {
+        toggleZone('comms');
+      } else if (key === 'y') {
+        toggleZone('systems');
+      } else if (key === 'm' || key === 'k') {
+        toggleZone('map');
+      } else if (key === 'escape') {
+        engine.setFocusZone('outside');
       } else if (key === '1') {
         engine.triggerHack();
       } else if (key === '2') {
@@ -205,39 +228,43 @@ export default function App() {
         const denial = s.visualDenial?.active && s.visualDenial.target === 'gsCheck';
         engine.completeGsCheck(denial ? 'fallbackTiming' : 'visual');
       } else if (key === '6') {
-        const s = engine.getSnapshot();
-        engine.setDrawerTab(s.drawerTab === 'systems' ? null : 'systems');
+        toggleZone('systems');
       } else if (key === '7') {
         const s = engine.getSnapshot();
         const denial = s.visualDenial?.active && s.visualDenial.target === 'tpSmall';
         engine.advanceTpBrief(denial ? 'fallbackBigMed' : undefined);
       } else if (key === '8') {
         engine.advanceNextLegPrep();
-      } else if (key === 'k') {
-        const s = engine.getSnapshot();
-        engine.setDrawerTab(s.drawerTab === 'kneeboard' ? null : 'kneeboard');
-      } else if (key === 'y') {
-        const s = engine.getSnapshot();
-        engine.setDrawerTab(s.drawerTab === 'systems' ? null : 'systems');
-      } else if (key === 'escape') {
-        engine.setDrawerTab(null);
       } else if (key === 'p') {
         engine.togglePause();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
       if (e.code === 'Space' && snap.inputMode === 'voice') {
         e.preventDefault();
         voiceRef.current?.stop();
+        return;
       }
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        heldKeysRef.current.delete(key);
+        syncStickFromKeys();
+      }
+    };
+
+    const onBlur = () => {
+      heldKeysRef.current.clear();
+      engine.setStickInput(0, 0);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [engine, snap.phase, snap.inputMode]);
 
@@ -308,9 +335,9 @@ export default function App() {
     );
   }
 
-  // Live Three-Zone Cockpit (strict viewport lock — no scrolling required at 1280×800 / 1440×900)
+  // CT-156 Harvard II Cockpit Layout (100dvh safe for desktop & mobile)
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0B0E11]">
+    <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#0B0E11] relative">
       <TopBar
         routeName={snap.route.name}
         callsign={snap.route.callsign}
@@ -340,47 +367,47 @@ export default function App() {
         onEndDebrief={() => engine.abortToDebrief()}
       />
 
-      {/* Zone 1: Live Windscreen */}
+      {/* Zone 1: Satellite 3D Windscreen + CT-156 Harvard II Canopy + Virtual Controls */}
       <div className="flex-1 min-h-0 relative">
-        <Windscreen
+        <Windscreen3D
           engine={engine}
           snapshot={snap}
           onAcknowledgeHazard={(id) => engine.acknowledgeHazard(id)}
+          onReturnOutside={() => engine.setFocusZone('outside')}
+        />
+        <FlightControls
+          snapshot={snap}
+          onStickChange={(x, y) => engine.setStickInput(x, y)}
+          onThrottleChange={(pct) => engine.setThrottlePct(pct)}
+          onOpenMap={() =>
+            engine.setFocusZone(snap.focusZone === 'map' ? 'outside' : 'map')
+          }
+          onPttStart={() => voiceRef.current?.start()}
+          onPttStop={() => voiceRef.current?.stop()}
         />
       </div>
 
-      {/* Zone 2: HAAL Primary Scan Strip */}
-      <HAALStrip
+      {/* Zone 2: CT-156 Harvard II Blue-Grey Instrument Panel (Fuzzy Unless Looking At It) */}
+      <HarvardPanel
         snapshot={snap}
-        onAdjustHeading={(d) => engine.adjustHeading(d)}
-        onAdjustAltitude={(d) => engine.adjustAltitude(d)}
-        onAdjustThrottle={(d) => engine.adjustThrottle(d)}
-        onAckHaalScan={() => engine.acknowledgeHaalScan()}
-      />
-
-      {/* Zone 3A: Workflow Action Bar & Sub-Gates */}
-      <WorkflowDeck
-        snapshot={snap}
+        onFocusZone={(zone) => engine.setFocusZone(zone)}
         onTriggerHack={() => engine.triggerHack()}
         onTriggerHaa={() => engine.triggerHaaCheck()}
-        onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
-        onAckHaal={() => engine.acknowledgeHaalScan()}
         onCompleteGs={(mode) => engine.completeGsCheck(mode)}
+        onCheckGauge={(k) => engine.checkSystemsGauge(k)}
         onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
+        onRespondRadio={(action) => engine.respondRadio(action)}
+      />
+
+      {/* Pull-Up Interactive Top-Down VFR Map & Clipped Paper Kneeboard */}
+      <VfrMapSheet
+        snapshot={snap}
+        onClose={() => engine.setFocusZone('outside')}
+        onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
         onAdvanceTp={(item) => engine.advanceTpBrief(item)}
         onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>
           engine.advanceNextLegPrep(item)
         }
-        onRespondRadio={(action) => engine.respondRadio(action)}
-        onToggleDrawer={(tab: DrawerTab) => engine.setDrawerTab(tab)}
-      />
-
-      {/* Zone 3B: Collapsible Heads-Down Drawer */}
-      <HeadsDownDrawer
-        snapshot={snap}
-        onClose={() => engine.setDrawerTab(null)}
-        onCheckGauge={(k) => engine.checkSystemsGauge(k)}
-        onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
       />
     </div>
   );

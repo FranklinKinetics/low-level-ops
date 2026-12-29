@@ -1,4 +1,5 @@
 import { buildChaosSchedule } from './ChaosScheduler';
+import { destinationPoint, projectOnLeg } from './geo';
 import { getTerrainElevationAt, pickRandomRoute } from './routes';
 import { angleDiffDeg, formatSimTime, generateDebriefReport, normalizeDeg } from './ScoringEngine';
 import type {
@@ -10,6 +11,7 @@ import type {
   DisruptionRecord,
   DrawerTab,
   FiveTSubItems,
+  FocusZone,
   GateId,
   GateState,
   GaugeKey,
@@ -107,10 +109,19 @@ export class SimEngine {
   private lastTelemetryAt = -1;
 
   // Aircraft physics
-  private headingDeg = 85;
+  private lat = 50.435;
+  private lng = -105.51;
+  private crossTrackNm = 0;
+  private headingDeg = 48;
   private altitudeFt = 500;
-  private mslAltitudeFt = 1360;
+  private mslAltitudeFt = 2365;
   private vsiFpm = 0;
+  private stickX = 0;
+  private stickY = 0;
+  private bankDeg = 0;
+  private pitchDeg = 0;
+  private throttlePct = 64; // ~240 kt IAS target (170 + 64/100 * 110)
+  private torquePct = 64;
   private iasKts = 240;
   private windHeadwindKts = 0;
   private crosswindDriftDeg = 0;
@@ -124,7 +135,8 @@ export class SimEngine {
   private haalLapseLoggedThisGap = false;
   private lowAltWarnCooldown = 0;
 
-  // Heads-down tracking
+  // Gaze focus / Heads-down tracking
+  private focusZone: FocusZone = 'outside';
   private drawerTab: DrawerTab = null;
   private headsDownDurationSec = 0;
   private maxHeadsDownStareSec = 0;
@@ -317,10 +329,19 @@ export class SimEngine {
 
     const leg1 = this.route.legs[0];
     const startTerr = getTerrainElevationAt(leg1, 0);
+    this.lat = leg1.startPoint.lat;
+    this.lng = leg1.startPoint.lng;
+    this.crossTrackNm = 0;
     this.headingDeg = leg1.plannedTrackDeg;
     this.mslAltitudeFt = startTerr + 500;
     this.altitudeFt = 500;
     this.vsiFpm = 0;
+    this.stickX = 0;
+    this.stickY = 0;
+    this.bankDeg = 0;
+    this.pitchDeg = 0;
+    this.throttlePct = 64;
+    this.torquePct = 64;
     this.iasKts = 240;
     this.windHeadwindKts = 0;
     this.crosswindDriftDeg = 0;
@@ -333,6 +354,7 @@ export class SimEngine {
     this.haalLapseLoggedThisGap = false;
     this.lowAltWarnCooldown = 0;
 
+    this.focusZone = 'outside';
     this.drawerTab = null;
     this.headsDownDurationSec = 0;
     this.maxHeadsDownStareSec = 0;
@@ -370,7 +392,7 @@ export class SimEngine {
     this.lastVoiceTranscript = '';
 
     this.logEvent('system', 'SORTIE_START', `Sortie launched: ${this.route.name} (${this.difficulty.toUpperCase()})`, 'info');
-    this.pushBanner(`IP ${leg1.name} — [1] HACK to start leg stopwatch`, 'info', 8);
+    this.pushBanner(`${leg1.name} — Tap Davtron [HACK] to start stopwatch`, 'info', 8);
     this.startLoop();
     this.emit();
   }
@@ -405,8 +427,8 @@ export class SimEngine {
       this.callbacks.onAlertTone?.('caution');
     }
 
-    // Heads-down drawer tracking & tunneling penalty
-    if (this.drawerTab !== null) {
+    // Heads-down gaze tracking & tunneling penalty (any interior zone)
+    if (this.focusZone !== 'outside') {
       this.headsDownDurationSec += dt;
       if (this.headsDownDurationSec > this.maxHeadsDownStareSec) {
         this.maxHeadsDownStareSec = this.headsDownDurationSec;
@@ -416,13 +438,21 @@ export class SimEngine {
 
       if (this.headsDownDurationSec > 6.0 && !this.tunnelingLoggedThisStare) {
         this.tunnelingLoggedThisStare = true;
+        const zoneLabel =
+          this.focusZone === 'map'
+            ? 'VFR Map / Kneeboard'
+            : this.focusZone === 'systems'
+              ? 'Engine & Systems'
+              : this.focusZone === 'comms'
+                ? 'Clock / Radio / GPS'
+                : 'Flight Instruments';
         this.logEvent(
           'penalty',
           'HEADS_DOWN_TUNNELING',
-          `Tunneled on ${this.drawerTab === 'kneeboard' ? 'Kneeboard' : 'Systems Panel'} >6s (alt ${Math.round(this.altitudeFt)}' AGL). Glance in 2–4s bursts.`,
+          `Tunneled on ${zoneLabel} >6s (alt ${Math.round(this.altitudeFt)}' AGL). Glance in 2–4s bursts.`,
           'critical',
         );
-        this.pushBanner('EYES UP! HEADS-DOWN TUNNELING (>6s)', 'critical', 4);
+        this.pushBanner('EYES OUTSIDE! HEADS-DOWN TUNNELING (>6s)', 'critical', 4);
         this.callbacks.onAlertTone?.('critical');
       }
     }
@@ -438,25 +468,52 @@ export class SimEngine {
     const iasDrift =
       (Math.sin(t * 0.29 + 2.5) * 0.85 - 0.22) * mult * dt;
 
-    // Integrate ground distance (NM) using ground speed
-    const gsKts = this.getGroundSpeedKts();
-    this.legDistanceNm += (gsKts / 3600) * dt;
+    // Smooth continuous virtual stick & throttle dynamics
+    const targetBank = this.stickX * 32;
+    const targetPitch = this.stickY * 9;
+    this.bankDeg += (targetBank - this.bankDeg) * Math.min(1, dt * 6.5);
+    this.pitchDeg += (targetPitch - this.pitchDeg) * Math.min(1, dt * 5.8);
+    if (Math.abs(this.stickX) < 0.01 && Math.abs(this.bankDeg) < 0.05) this.bankDeg = 0;
+    if (Math.abs(this.stickY) < 0.01 && Math.abs(this.pitchDeg) < 0.05) this.pitchDeg = 0;
 
-    // Active drift physics (applied to Baro MSL; terrain undulations vary true AGL!)
-    const prevMsl = this.mslAltitudeFt;
+    // Gently pull IAS toward commanded throttle only while throttle input differs from drift
+    const targetIas = clamp(170 + (this.throttlePct / 100) * 110, 180, 290);
+    if (Math.abs(this.stickY) > 0.02) {
+      this.iasKts = clamp(this.iasKts + (targetIas - this.iasKts) * Math.min(1, dt * 0.6) - this.pitchDeg * 0.25 * dt + iasDrift, 180, 290);
+    } else {
+      this.iasKts = clamp(this.iasKts + iasDrift, 180, 290);
+    }
+    this.torquePct = Math.round(
+      clamp(this.throttlePct * 0.96 + (this.pitchDeg > 0 ? this.pitchDeg * 1.4 : 0), 15, 100),
+    );
+
+    // Heading & ground track
+    this.headingDeg = normalizeDeg(this.headingDeg + this.bankDeg * 0.44 * dt + hdgDrift);
+    const gsKts = this.getGroundSpeedKts();
+    const trkDeg = this.getGroundTrackDeg();
+    const stepNm = (gsKts / 3600) * dt;
+
+    // Advance real geodetic position along ground track & project onto leg
     const leg = this.getCurrentLeg();
+    const nextPos = destinationPoint({ lat: this.lat, lng: this.lng }, trkDeg, stepNm);
+    this.lat = nextPos.lat;
+    this.lng = nextPos.lng;
+    const proj = projectOnLeg(nextPos, leg.startPoint, leg.endPoint, leg.plannedTrackDeg);
+    this.legDistanceNm = Math.max(0, proj.alongTrackNm);
+    this.crossTrackNm = proj.crossTrackNm;
+
+    // Active altitude dynamics (stick pitch climb/descent + MSL drift over undulating terrain)
+    const prevMsl = this.mslAltitudeFt;
     const terrFt = getTerrainElevationAt(leg, this.legDistanceNm);
-    this.mslAltitudeFt = clamp(this.mslAltitudeFt + altDrift, terrFt + 180, terrFt + 1050);
+    const climbFt = this.pitchDeg * 4.2 * dt;
+    this.mslAltitudeFt = clamp(this.mslAltitudeFt + altDrift + climbFt, terrFt + 180, terrFt + 1050);
     this.altitudeFt = clamp(this.mslAltitudeFt - terrFt, 180, 1050);
     const instVsi = ((this.mslAltitudeFt - prevMsl) / dt) * 60;
-    this.vsiFpm = this.vsiFpm * 0.85 + instVsi * 0.15;
+    this.vsiFpm = this.vsiFpm * 0.82 + instVsi * 0.18;
 
-    this.headingDeg = normalizeDeg(this.headingDeg + hdgDrift);
-    this.iasKts = clamp(this.iasKts + iasDrift, 180, 290);
-
-    // Smooth visual bank & pitch return toward zero
-    this.bankVisualDeg *= Math.pow(0.18, dt);
-    this.pitchVisualDeg *= Math.pow(0.22, dt);
+    // Smooth visual bank & pitch follow physical attitude
+    this.bankVisualDeg = this.bankVisualDeg * Math.pow(0.18, dt) + this.bankDeg * (1 - Math.pow(0.25, dt)) * 0.2;
+    this.pitchVisualDeg = this.pitchVisualDeg * Math.pow(0.22, dt) + this.pitchDeg * (1 - Math.pow(0.25, dt)) * 0.2;
 
     // Subtle fuel burn
     this.systems.fuel.value = Math.max(900, Number((this.systems.fuel.value - 0.45 * dt).toFixed(0)));
@@ -738,6 +795,14 @@ export class SimEngine {
     this.legNumber = 2;
     this.legSimTime = 0;
     this.legDistanceNm = 0;
+    this.lat = leg2.startPoint.lat;
+    this.lng = leg2.startPoint.lng;
+    this.crossTrackNm = 0;
+    this.stickX = 0;
+    this.stickY = 0;
+    this.bankDeg = 0;
+    this.pitchDeg = 0;
+    this.focusZone = 'outside';
     this.mslAltitudeFt = leg2Terr + clamp(this.altitudeFt, 250, 850);
     this.altitudeFt = clamp(this.mslAltitudeFt - leg2Terr, 180, 1050);
     this.revisedEtaSec = null;
@@ -793,6 +858,7 @@ export class SimEngine {
   private finishSortie(completedBothLegs: boolean): void {
     this.phase = 'debrief';
     this.paused = false;
+    this.focusZone = 'outside';
     this.drawerTab = null;
     this.stopLoop();
 
@@ -837,9 +903,30 @@ export class SimEngine {
     this.emit();
   }
 
+  public setStickInput(x: number, y: number): void {
+    this.stickX = clamp(x, -1, 1);
+    this.stickY = clamp(y, -1, 1);
+    if (Math.abs(this.stickX) > 0.05 || Math.abs(this.stickY) > 0.05) {
+      this.registerHaalInput();
+      if (Math.abs(this.stickX) > 0.05) this.maybeRecoverWindShift();
+    }
+  }
+
+  public setThrottlePct(pct: number): void {
+    if (this.phase !== 'flying') return;
+    this.throttlePct = clamp(pct, 0, 100);
+    this.iasKts = clamp(170 + (this.throttlePct / 100) * 110, 180, 290);
+    this.torquePct = Math.round(clamp(this.throttlePct * 0.96, 15, 100));
+    this.registerHaalInput();
+    this.maybeRecoverWindShift();
+    this.emit();
+  }
+
   public adjustThrottle(deltaKts: number): void {
     if (this.phase !== 'flying') return;
     this.iasKts = clamp(this.iasKts + deltaKts, 180, 290);
+    this.throttlePct = clamp(((this.iasKts - 170) / 110) * 100, 0, 100);
+    this.torquePct = Math.round(clamp(this.throttlePct * 0.96, 15, 100));
     this.registerHaalInput();
     this.maybeRecoverWindShift();
     this.emit();
@@ -899,40 +986,50 @@ export class SimEngine {
     }
   }
 
-  // ── Heads-Down Drawer ──────────────────────────────────────────────────
+  // ── Gaze Focus / Heads-Down Drawer ─────────────────────────────────────
 
-  public setDrawerTab(tab: DrawerTab): void {
+  public setFocusZone(zone: FocusZone): void {
     if (this.phase !== 'flying') return;
 
-    if (tab === 'kneeboard' && this.totalSimTime < this.kneeboardLockedUntil) {
+    if (zone === 'map' && this.totalSimTime < this.kneeboardLockedUntil) {
       const rem = Math.ceil(this.kneeboardLockedUntil - this.totalSimTime);
-      this.pushBanner(`KNEEBOARD LOCKED (${rem}s) — Skipped Leg 1 Next Leg Prep`, 'critical', 2.5);
+      this.pushBanner(`VFR MAP LOCKED (${rem}s) — Skipped Leg 1 Next Leg Prep`, 'critical', 2.5);
       this.callbacks.onAlertTone?.('caution');
       this.emit();
       return;
     }
 
-    const prev = this.drawerTab;
-    this.drawerTab = tab;
+    const prev = this.focusZone;
+    this.focusZone = zone;
+    this.drawerTab = zone === 'map' ? 'kneeboard' : zone === 'systems' ? 'systems' : null;
 
-    if (prev !== null && tab === null) {
+    if (zone === 'flight') {
+      // Looking at primary flight instruments refreshes the HAAL scan timer
+      this.registerHaalInput();
+    }
+
+    if (prev !== 'outside' && zone === 'outside') {
       if (this.tunnelingLoggedThisStare) {
         this.logEvent(
           'system',
           'HEADS_DOWN_CLOSED',
-          `Closed ${prev} after ${this.headsDownDurationSec.toFixed(1)}s (min ${Math.round(this.tunnelingMinAlt)}' / max ${Math.round(this.tunnelingMaxAlt)}' AGL)`,
+          `Eyes back outside from ${prev} after ${this.headsDownDurationSec.toFixed(1)}s (min ${Math.round(this.tunnelingMinAlt)}' / max ${Math.round(this.tunnelingMaxAlt)}' AGL)`,
           'info',
         );
       }
       this.headsDownDurationSec = 0;
       this.tunnelingLoggedThisStare = false;
-    } else if (prev === null && tab !== null) {
+    } else if (prev === 'outside' && zone !== 'outside') {
       this.headsDownDurationSec = 0;
       this.tunnelingLoggedThisStare = false;
       this.tunnelingMinAlt = this.altitudeFt;
       this.tunnelingMaxAlt = this.altitudeFt;
     }
     this.emit();
+  }
+
+  public setDrawerTab(tab: DrawerTab): void {
+    this.setFocusZone(tab === 'kneeboard' ? 'map' : tab === 'systems' ? 'systems' : 'outside');
   }
 
   // ── Workflow Gate Actions ──────────────────────────────────────────────
@@ -1374,7 +1471,8 @@ export class SimEngine {
 
   public getDriftMultiplier(): number {
     let mult = 1.0;
-    if (this.drawerTab !== null) mult *= 2.0;
+    if (this.focusZone === 'flight') mult *= 1.35;
+    else if (this.focusZone !== 'outside') mult *= 2.0;
     if (this.haalScanAgeSec > 12) mult *= 1.75;
     return mult;
   }
@@ -1397,6 +1495,9 @@ export class SimEngine {
       legDistanceNm: this.legDistanceNm,
       revisedEtaSec: this.revisedEtaSec,
 
+      lat: this.lat,
+      lng: this.lng,
+      crossTrackNm: this.crossTrackNm,
       headingDeg: this.headingDeg,
       groundTrackDeg: this.getGroundTrackDeg(),
       plannedTrackDeg: leg.plannedTrackDeg,
@@ -1404,6 +1505,10 @@ export class SimEngine {
       mslAltitudeFt: this.mslAltitudeFt,
       terrainElevationFt: getTerrainElevationAt(leg, this.legDistanceNm),
       vsiFpm: this.vsiFpm,
+      bankDeg: this.bankDeg,
+      pitchDeg: this.pitchDeg,
+      throttlePct: this.throttlePct,
+      torquePct: this.torquePct,
       iasKts: this.iasKts,
       groundSpeedKts: this.getGroundSpeedKts(),
       windHeadwindKts: this.windHeadwindKts,
@@ -1416,6 +1521,7 @@ export class SimEngine {
       bankVisualDeg: this.bankVisualDeg,
       pitchVisualDeg: this.pitchVisualDeg,
 
+      focusZone: this.focusZone,
       drawerTab: this.drawerTab,
       headsDownDurationSec: this.headsDownDurationSec,
       kneeboardLockedRemainingSec: Math.max(0, this.kneeboardLockedUntil - this.totalSimTime),

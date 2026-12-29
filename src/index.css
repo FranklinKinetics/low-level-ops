@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
 
 @theme {
   --color-chassis: #0b0e11;
@@ -26,10 +27,12 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     margin: 0;
     background-color: #0b0e11;
     color: #edf2f7;
     font-family: var(--font-sans);
+    overscroll-behavior: none;
   }
 }
 
@@ -43,6 +46,42 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.04),
     0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* CT-156 Harvard II matte blue-grey metal cockpit panel */
+.harvard-panel-plate {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(148, 178, 198, 0.14), transparent 70%),
+    linear-gradient(180deg, #5d7588 0%, #485e70 58%, #3c4f5f 100%);
+  border-top: 2px solid #202a33;
+  box-shadow:
+    inset 0 2px 10px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.harvard-bezel {
+  background: linear-gradient(180deg, #1a2026 0%, #0d1115 100%);
+  border: 2px solid #2c353f;
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.07),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* Gaze / Focus blur transitions */
+.gaze-transition {
+  transition: filter 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease, transform 180ms ease;
+}
+
+.gaze-fuzzy {
+  filter: blur(5.5px) brightness(0.76) saturate(0.85);
+}
+
+.gaze-sharp {
+  filter: blur(0px) brightness(1) saturate(1);
+}
+
+.windscreen-heads-down {
+  filter: blur(8px) brightness(0.42) saturate(0.72);
 }
 
 .avionics-btn {
@@ -68,12 +107,13 @@
   cursor: not-allowed;
 }
 
-.windscreen-blur-transition {
-  transition: filter 180ms ease, opacity 180ms ease;
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.windscreen-heads-down {
-  filter: blur(10px) brightness(0.25) saturate(0.7);
+.safe-px {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 .hazard-pulse {

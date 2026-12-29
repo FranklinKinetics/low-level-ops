@@ -81,7 +81,7 @@ export function PreFlightScreen({
           </span>
           <span className="text-[#64748B] font-mono text-xs">|</span>
           <span className="font-mono text-[11px] tracking-[0.08em] text-[#94A3B8]">
-            500&apos; AGL · 240 KTS GS · 2-LEG WORKFLOW TRAINER
+            CT-156 HARVARD II · CYMJ · 500&apos; AGL / 240 KT
           </span>
         </div>
         <div className="font-mono text-[11px] text-[#64748B] hidden sm:flex items-center gap-4">
@@ -103,9 +103,9 @@ export function PreFlightScreen({
               Pre-Flight Mission Briefing
             </h1>
             <p className="text-sm text-[#94A3B8] mt-1.5 max-w-2xl leading-relaxed">
-              Cognitive-load and workflow-recovery trainer for low-level visual navigation. Hold HAAL
-              continuously while pacing both 3:00 legs, managing 126.7 MHz interruptions, and compressing
-              low-priority housekeeping when saturated.
+              CT-156 Harvard II low-level visual navigation trainer over real Saskatchewan satellite
+              terrain near 15 Wing Moose Jaw (CYMJ). Keep eyes outside—gauges stay blurred until
+              focused, and the pull-up VFR map has no GPS dot.
             </p>
           </div>
           <button
@@ -290,13 +290,13 @@ export function PreFlightScreen({
                 </h2>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 font-mono text-[11px]">
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">W/S</kbd> <span className="text-[#94A3B8]">Alt ±25&apos;</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">A/D</kbd> <span className="text-[#94A3B8]">Hdg ±5°</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Q/E</kbd> <span className="text-[#94A3B8]">IAS ±5 kt</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">1–8</kbd> <span className="text-[#94A3B8]">Nav Gates</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">K</kbd> <span className="text-[#94A3B8]">Kneeboard</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Y</kbd> <span className="text-[#94A3B8]">Systems</span></div>
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Esc</kbd> <span className="text-[#94A3B8]">Eyes Up</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">WASD</kbd> <span className="text-[#94A3B8]">Stick</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Q/E</kbd> <span className="text-[#94A3B8]">Throttle</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">F</kbd> <span className="text-[#94A3B8]">Flight</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">C</kbd> <span className="text-[#94A3B8]">Clk/Rad/GPS</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Y</kbd> <span className="text-[#94A3B8]">Eng/Fuel</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">M</kbd> <span className="text-[#94A3B8]">VFR Map</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Esc</kbd> <span className="text-[#94A3B8]">Eyes Out</span></div>
                 <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Space</kbd> <span className="text-[#94A3B8]">Voice PTT</span></div>
               </div>
             </section>

@@ -3,7 +3,13 @@ export type TimeCompression = 1 | 1.5;
 export type InputMode = 'silent' | 'voice';
 export type AltitudeMode = 'visual' | 'radalt';
 export type DrawerTab = 'kneeboard' | 'systems' | null;
+export type FocusZone = 'outside' | 'flight' | 'comms' | 'systems' | 'map';
 export type SimPhase = 'preflight' | 'flying' | 'debrief';
+
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
 
 export type GateId =
   | 'hack'
@@ -132,6 +138,9 @@ export interface LegPlan {
   durationSec: number; // 180s = 3:00 at 240 kts GS
   targetAltFt: number;
   targetGsKts: number;
+  startPoint: GeoPoint;
+  gsPoint: GeoPoint;
+  endPoint: GeoPoint;
   terrainElevation: {
     baseFt: number;
     minFt: number;
@@ -300,6 +309,9 @@ export interface SimSnapshot {
   revisedEtaSec: number | null;
 
   // Aircraft state
+  lat: number;
+  lng: number;
+  crossTrackNm: number;
   headingDeg: number;
   groundTrackDeg: number;
   plannedTrackDeg: number;
@@ -307,6 +319,10 @@ export interface SimSnapshot {
   mslAltitudeFt: number;
   terrainElevationFt: number;
   vsiFpm: number;
+  bankDeg: number;
+  pitchDeg: number;
+  throttlePct: number;
+  torquePct: number;
   iasKts: number;
   groundSpeedKts: number;
   windHeadwindKts: number;
@@ -320,7 +336,8 @@ export interface SimSnapshot {
   bankVisualDeg: number;
   pitchVisualDeg: number;
 
-  // Heads-down drawer
+  // Gaze focus / Heads-down drawer
+  focusZone: FocusZone;
   drawerTab: DrawerTab;
   headsDownDurationSec: number;
   kneeboardLockedRemainingSec: number;

@@ -35,6 +35,9 @@ export function Windscreen3D({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hitboxesRef = useRef<HazardHitbox[]>([]);
+  const smoothPitchRef = useRef(0);
+  const smoothBankRef = useRef(0);
+  const lastRafMsRef = useRef(0);
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
 
@@ -71,7 +74,7 @@ export function Windscreen3D({
             {
               id: 'sky-bg',
               type: 'background',
-              paint: { 'background-color': '#667956' },
+              paint: { 'background-color': '#c8dce6' },
             },
             {
               id: 'sat-layer',
@@ -121,19 +124,28 @@ export function Windscreen3D({
   useEffect(() => {
     let rafId = 0;
 
-    const renderFrame = () => {
+    const renderFrame = (now: number) => {
       const snap = engine.getSnapshot();
+      const dt =
+        lastRafMsRef.current > 0
+          ? clamp((now - lastRafMsRef.current) / 1000, 0.001, 0.05)
+          : 1 / 60;
+      lastRafMsRef.current = now;
+
+      // Smooth 60fps pitch & bank interpolation (eliminates discrete 100ms engine tick stepping)
+      const alpha = 1 - Math.exp(-16 * dt);
+      smoothPitchRef.current += (snap.pitchDeg - smoothPitchRef.current) * alpha;
+      smoothBankRef.current += (snap.bankDeg - smoothBankRef.current) * alpha;
 
       // 1. Update rigid exterior world transform (pitch translates vertically, bank rolls smoothly — zero sky haze-out!)
       if (worldRef.current) {
-        const pitchPx = snap.pitchDeg * 9;
-        const bankDeg = -snap.bankDeg * 0.65;
-        worldRef.current.style.transform = `translate3d(0, ${pitchPx.toFixed(1)}px, 0) rotate(${bankDeg.toFixed(2)}deg)`;
+        const pitchPx = smoothPitchRef.current * 8.5;
+        const bankDeg = -smoothBankRef.current * 0.65;
+        worldRef.current.style.transform = `translate3d(0, ${pitchPx.toFixed(2)}px, 0) rotate(${bankDeg.toFixed(2)}deg)`;
       }
 
       // 2. Update MapLibre 3D Camera (constant pitch=82; altitude-coupled zoom for ground rush)
       const map = mapRef.current;
-      let projectedHorizonY: number | null = null;
       if (map && map.isStyleLoaded()) {
         try {
           const altFt = Math.max(180, snap.altitudeFt);
@@ -150,12 +162,6 @@ export function Windscreen3D({
             pitch: 82,
             bearing: snap.headingDeg,
           });
-          // Project true mathematical horizon point (120 NM straight ahead) in MapLibre pixel space
-          const farPt = destinationPoint({ lat: snap.lat, lng: snap.lng }, snap.headingDeg, 120);
-          const projFar = map.project([farPt.lng, farPt.lat]);
-          if (Number.isFinite(projFar.y)) {
-            projectedHorizonY = projFar.y;
-          }
         } catch {
           // Ignore transient resize/camera errors
         }
@@ -178,11 +184,8 @@ export function Windscreen3D({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
 
-          // Exact horizon locked to MapLibre projection (clamped safely; empirical fallback if map unavailable)
-          const horizonY =
-            mapReady && !mapFailed && projectedHorizonY !== null
-              ? clamp(projectedHorizonY, h * 0.14, h * 0.62)
-              : h * 0.42;
+          // Invariant flat-plane horizon for locked pitch=82° camera (zero clipping singularity jumps!)
+          const horizonY = h * 0.345;
           const leg = snap.route.legs[snap.legNumber - 1];
 
           // Crisp daytime Saskatchewan sky strictly above exact horizon (no creeping haze, no seam!)

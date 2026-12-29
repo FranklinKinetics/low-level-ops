@@ -290,7 +290,7 @@ export function PreFlightScreen({
                 </h2>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 font-mono text-[11px]">
-                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">WASD</kbd> <span className="text-[#94A3B8]">Stick</span></div>
+                <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">WASD</kbd> <span className="text-[#94A3B8]">Stick (Inv)</span></div>
                 <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">Q/E</kbd> <span className="text-[#94A3B8]">Throttle</span></div>
                 <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">F</kbd> <span className="text-[#94A3B8]">Flight</span></div>
                 <div><kbd className="px-1.5 py-0.5 bg-[#1D2630] border border-[#334155] rounded text-[#EDF2F7]">C</kbd> <span className="text-[#94A3B8]">Clk/Rad/GPS</span></div>
@@ -371,8 +371,9 @@ export function PreFlightScreen({
                   </div>
                 ))}
                 <p className="text-[10.5px] font-sans text-[#64748B] leading-snug pt-1">
-                  Reminder: Opening Kneeboard or Systems blurs the windscreen by 75% and doubles
-                  HAAL drift. Glance in 2–4 second chunks.
+                  Reminder: Peripheral exterior view stays live while unfocused cockpit gauges stay
+                  fuzzy. Glance inside in 2–4 second chunks to avoid accelerated HAAL drift and
+                  tunneling penalties.
                 </p>
               </div>
             </section>

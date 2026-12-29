@@ -30,6 +30,7 @@ export function Windscreen3D({
   onAcknowledgeHazard,
   onReturnOutside,
 }: Windscreen3DProps) {
+  const worldRef = useRef<HTMLDivElement | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -37,7 +38,7 @@ export function Windscreen3D({
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
 
-  // Initialize MapLibre GL JS 3D Satellite Free Camera
+  // Initialize MapLibre GL JS 3D Satellite Free Camera (constant pitch prevents sky haze-out)
   useEffect(() => {
     const container = mapContainerRef.current;
     if (!container) return;
@@ -86,8 +87,8 @@ export function Windscreen3D({
           ],
         },
         center: [s.lng, s.lat],
-        zoom: 14.5,
-        pitch: 80,
+        zoom: 14.8,
+        pitch: 82,
         bearing: s.headingDeg,
       });
 
@@ -123,8 +124,16 @@ export function Windscreen3D({
     const renderFrame = () => {
       const snap = engine.getSnapshot();
 
-      // 1. Update MapLibre 3D Camera (look ahead of nose, altitude-coupled zoom for ground rush)
+      // 1. Update rigid exterior world transform (pitch translates vertically, bank rolls smoothly — zero sky haze-out!)
+      if (worldRef.current) {
+        const pitchPx = snap.pitchDeg * 9;
+        const bankDeg = -snap.bankDeg * 0.65;
+        worldRef.current.style.transform = `translate3d(0, ${pitchPx.toFixed(1)}px, 0) rotate(${bankDeg.toFixed(2)}deg)`;
+      }
+
+      // 2. Update MapLibre 3D Camera (constant pitch=82; altitude-coupled zoom for ground rush)
       const map = mapRef.current;
+      let projectedHorizonY: number | null = null;
       if (map && map.isStyleLoaded()) {
         try {
           const altFt = Math.max(180, snap.altitudeFt);
@@ -135,25 +144,29 @@ export function Windscreen3D({
             lookAheadNm,
           );
           const zoom = clamp(15.0 - Math.log2(altFt / 500) * 1.1, 13.4, 16.6);
-          const pitch = clamp(82.5 - snap.pitchDeg * 0.75, 70, 84.8);
           map.jumpTo({
             center: [target.lng, target.lat],
             zoom,
-            pitch,
+            pitch: 82,
             bearing: snap.headingDeg,
           });
+          // Project true mathematical horizon point (120 NM straight ahead) in MapLibre pixel space
+          const farPt = destinationPoint({ lat: snap.lat, lng: snap.lng }, snap.headingDeg, 120);
+          const projFar = map.project([farPt.lng, farPt.lat]);
+          if (Number.isFinite(projFar.y)) {
+            projectedHorizonY = projFar.y;
+          }
         } catch {
           // Ignore transient resize/camera errors
         }
       }
 
-      // 2. Sync FX Overlay Canvas (fallback ground if WebGL failed + hazards + visual denial)
+      // 3. Sync FX Overlay Canvas (inside worldRef so sky + terrain + hazards move rigidly together)
       const canvas = fxCanvasRef.current;
       if (canvas) {
-        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(300, Math.floor(canvas.offsetWidth || canvas.clientWidth));
+        const h = Math.max(200, Math.floor(canvas.offsetHeight || canvas.clientHeight));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const w = Math.max(300, Math.floor(rect.width));
-        const h = Math.max(160, Math.floor(rect.height));
 
         if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
           canvas.width = w * dpr;
@@ -165,24 +178,31 @@ export function Windscreen3D({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
 
-          const horizonY = h * 0.34 + snap.pitchDeg * 4.4;
-          const bankRad = (snap.bankDeg * Math.PI) / 180;
+          // Exact horizon locked to MapLibre projection (clamped safely; empirical fallback if map unavailable)
+          const horizonY =
+            mapReady && !mapFailed && projectedHorizonY !== null
+              ? clamp(projectedHorizonY, h * 0.14, h * 0.62)
+              : h * 0.42;
           const leg = snap.route.legs[snap.legNumber - 1];
 
-          // Always render crisp daytime Saskatchewan atmospheric sky gradient fading cleanly into satellite horizon
-          const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 34);
-          sky.addColorStop(0, '#3474bc');
-          sky.addColorStop(0.55, '#78b0de');
-          sky.addColorStop(0.86, 'rgba(214, 227, 223, 0.94)');
-          sky.addColorStop(1, 'rgba(214, 227, 223, 0)');
+          // Crisp daytime Saskatchewan sky strictly above exact horizon (no creeping haze, no seam!)
+          const sky = ctx.createLinearGradient(0, h * 0.16, 0, horizonY + 8);
+          sky.addColorStop(0, '#2f6fb8');
+          sky.addColorStop(0.58, '#6fa8d8');
+          sky.addColorStop(1, '#c8dce6');
           ctx.fillStyle = sky;
-          ctx.fillRect(0, 0, w, horizonY + 34);
+          ctx.fillRect(0, 0, w, Math.max(0, horizonY + 4));
+
+          const blend = ctx.createLinearGradient(0, horizonY + 4, 0, horizonY + 14);
+          blend.addColorStop(0, 'rgba(200, 220, 230, 1)');
+          blend.addColorStop(1, 'rgba(200, 220, 230, 0)');
+          ctx.fillStyle = blend;
+          ctx.fillRect(0, horizonY + 4, w, 10);
 
           // Procedural Saskatchewan prairie fallback if WebGL failed or style hasn't loaded yet
           if (mapFailed || !mapReady) {
             ctx.save();
             ctx.translate(w / 2, horizonY);
-            ctx.rotate(-bankRad * 0.55);
             const gGrad = ctx.createLinearGradient(0, 0, 0, h - horizonY + 60);
             gGrad.addColorStop(0, '#8a9670');
             gGrad.addColorStop(0.28, '#637350');
@@ -244,7 +264,6 @@ export function Windscreen3D({
           if (snap.legDistanceNm < 2.8 && snap.focusZone === 'outside') {
             ctx.save();
             ctx.translate(w / 2, horizonY);
-            ctx.rotate(-bankRad * 0.45);
             const hdgErrPx = angleDiffDeg(snap.plannedTrackDeg, snap.headingDeg) * 5.2;
             ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
             ctx.lineWidth = 2;
@@ -268,7 +287,6 @@ export function Windscreen3D({
           const blinkOn = Math.floor(performance.now() / 220) % 2 === 0;
           ctx.save();
           ctx.translate(w / 2, horizonY);
-          ctx.rotate(-bankRad * 0.45);
 
           for (const hz of snap.activeHazards as WindscreenHazard[]) {
             if (hz.missed) continue;
@@ -384,7 +402,6 @@ export function Windscreen3D({
   }, [engine, mapReady, mapFailed]);
 
   const headsDown = snapshot.focusZone !== 'outside';
-  const tunneling = headsDown && snapshot.headsDownDurationSec >= 6.0;
   const isVisualAlt = snapshot.altitudeMode === 'visual';
   const criticalAlt = isVisualAlt ? snapshot.altitudeFt < 325 : snapshot.altitudeFt < 350;
   const activeDenial =
@@ -392,17 +409,13 @@ export function Windscreen3D({
       ? snapshot.visualDenial
       : null;
 
-  // AoA indexer cues based on airspeed deviation from 240 kt
-  const aoaFast = snapshot.iasKts > 250;
-  const aoaSlow = snapshot.iasKts < 228;
-  const aoaOn = !aoaFast && !aoaSlow;
-
   const handleClickWindscreen = (e: React.MouseEvent<HTMLDivElement>) => {
     if (headsDown) {
       onReturnOutside();
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
+    const canvas = fxCanvasRef.current;
+    const rect = canvas ? canvas.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     for (const hb of hitboxesRef.current) {
@@ -417,185 +430,27 @@ export function Windscreen3D({
     }
   };
 
-  // Precompute 11 canopy arch bolts along M -20,255 Q 600,32 1220,255
-  const archBolts = Array.from({ length: 11 }, (_, idx) => {
-    const u = 0.15 + (idx / 10) * 0.7;
-    const om = 1 - u;
-    const bx = om * om * -20 + 2 * om * u * 600 + u * u * 1220;
-    const by = om * om * 255 + 2 * om * u * 32 + u * u * 255;
-    return { bx, by };
-  });
-
   return (
     <section
       id="windscreen-3d"
       aria-label="CT-156 Harvard II Forward Windscreen"
       onClick={handleClickWindscreen}
-      className="absolute inset-0 w-full h-full overflow-hidden bg-[#3b78bd] select-none cursor-crosshair"
+      className="absolute inset-0 w-full h-full overflow-hidden bg-[#c8dce6] select-none cursor-crosshair"
     >
-      {/* Layer 1: Full-Viewport Real Satellite 3D View (peripheral view NEVER blurs or darkens) */}
-      <div className="absolute inset-0 overflow-hidden">
-        <div
-          ref={mapContainerRef}
-          className="w-full h-full"
-          style={{
-            transform: `rotate(${(-snapshot.bankDeg * 0.5).toFixed(2)}deg) scale(1.22)`,
-            transformOrigin: 'center 42%',
-          }}
-        />
-        {/* Layer 2: Synced FX Canvas (sky, fallback terrain, hazards, glare/haze) */}
+      {/* Unified rigid exterior world stage: pitch translates vertically, bank rolls cleanly (zero sky haze-out!) */}
+      <div
+        ref={worldRef}
+        className="absolute -inset-[26%] overflow-hidden will-change-transform"
+        style={{ transformOrigin: 'center center' }}
+      >
+        <div ref={mapContainerRef} className="w-full h-full" />
+        {/* Synced FX Canvas (crisp blue sky strictly to horizon, fallback terrain, hazards, active glare/haze) */}
         <canvas
           ref={fxCanvasRef}
           id="windscreen-canvas"
           className="absolute inset-0 w-full h-full pointer-events-none"
         />
       </div>
-
-      {/* Layer 3a: Top-anchored Open Bubble Canopy Arch, Bolts & Mirrors (never clipped on wide/short screens!) */}
-      <svg
-        viewBox="0 0 1200 265"
-        preserveAspectRatio="xMidYMin meet"
-        className="absolute inset-x-0 top-0 w-full max-h-[46%] pointer-events-none"
-      >
-        {/* Thin outer windscreen bow frame (open bright blue sky visible above and around) */}
-        <path
-          d="M -20,175 Q 600,-18 1220,175"
-          fill="none"
-          stroke="#1c222a"
-          strokeWidth="9"
-        />
-
-        {/* Hollow structural canopy arch hoop (no solid ceiling fill!) */}
-        <path
-          d="M -20,255 Q 600,32 1220,255"
-          fill="none"
-          stroke="#12161b"
-          strokeWidth="24"
-        />
-        <path
-          d="M -20,255 Q 600,32 1220,255"
-          fill="none"
-          stroke="#2b333d"
-          strokeWidth="16"
-        />
-        <path
-          d="M -20,255 Q 600,32 1220,255"
-          fill="none"
-          stroke="#4b5868"
-          strokeWidth="2"
-          opacity="0.9"
-        />
-
-        {/* 11 round canopy bow fasteners along the arch hoop */}
-        {archBolts.map(({ bx, by }, i) => (
-          <circle
-            key={i}
-            cx={bx.toFixed(1)}
-            cy={by.toFixed(1)}
-            r="3.2"
-            fill="#94a3b8"
-            stroke="#0f172a"
-            strokeWidth="1.2"
-          />
-        ))}
-
-        {/* Twin light-grey angled rear-view mirrors mounted below canopy arch */}
-        <g transform="translate(355, 118) rotate(-10)">
-          <line x1="0" y1="-16" x2="0" y2="-38" stroke="#1e293b" strokeWidth="4" />
-          <rect x="-32" y="-12" width="64" height="22" rx="4" fill="#cbd5e1" stroke="#1e293b" strokeWidth="2.5" />
-          <rect x="-26" y="-8" width="52" height="14" rx="2" fill="#3b4d5e" opacity="0.72" />
-        </g>
-        <g transform="translate(845, 118) rotate(10)">
-          <line x1="0" y1="-16" x2="0" y2="-38" stroke="#1e293b" strokeWidth="4" />
-          <rect x="-32" y="-12" width="64" height="22" rx="4" fill="#cbd5e1" stroke="#1e293b" strokeWidth="2.5" />
-          <rect x="-26" y="-8" width="52" height="14" rx="2" fill="#3b4d5e" opacity="0.72" />
-        </g>
-      </svg>
-
-      {/* Layer 3b: Bottom-anchored Nose Cowling, Glareshield, AoA Indexer & Whiskey Compass */}
-      <svg
-        viewBox="0 0 1200 720"
-        preserveAspectRatio="xMidYMax slice"
-        className="absolute inset-0 w-full h-full pointer-events-none"
-      >
-
-        {/* Tapered dark blue-and-white Harvard II nose cowling */}
-        <g>
-          <path
-            d="M 485,540 L 560,408 Q 600,395 640,408 L 715,540 Z"
-            fill="#1b3a5f"
-            stroke="#0d141c"
-            strokeWidth="2.5"
-          />
-          {/* White racing stripe down center of cowling */}
-          <path d="M 556,540 L 586,401 L 614,401 L 644,540 Z" fill="#dbe3ec" opacity="0.94" />
-          {/* Center anti-glare strip */}
-          <path d="M 578,540 L 594,401 L 606,401 L 622,540 Z" fill="#1e293b" opacity="0.9" />
-          {/* Dual canopy-bow bracket prong on nose */}
-          <rect x="593" y="394" width="14" height="9" rx="2" fill="#27313d" />
-        </g>
-
-        {/* Tapered trapezoidal black glareshield coaming (leaves open prairie flanking left & right) */}
-        <path
-          d="M 135,720 L 165,532 Q 600,486 1035,532 L 1065,720 Z"
-          fill="#14181d"
-          stroke="#2d3642"
-          strokeWidth="2.5"
-        />
-
-        {/* Master Caution / Warning brow indicators */}
-        <rect
-          x="548"
-          y="502"
-          width="28"
-          height="10"
-          rx="1.5"
-          fill={criticalAlt || tunneling ? '#ef4444' : '#3a2222'}
-        />
-        <rect
-          x="586"
-          y="502"
-          width="28"
-          height="10"
-          rx="1.5"
-          fill={
-            snapshot.activeRadio?.isFactor || snapshot.haalScanAgeSec > 12 || tunneling
-              ? '#f59e0b'
-              : '#38301d'
-          }
-        />
-        <rect x="624" y="502" width="28" height="10" rx="1.5" fill="#1e2630" />
-
-        {/* Left glareshield AoA Indexer pod */}
-        <g transform="translate(245, 456)">
-          <rect x="0" y="0" width="24" height="62" rx="4" fill="#12161b" stroke="#2d3748" strokeWidth="2" />
-          {/* Red chevron (too slow) */}
-          <path d="M 6,16 L 12,8 L 18,16" fill="none" stroke={aoaSlow ? '#ef4444' : '#3b1c1c'} strokeWidth="3" strokeLinecap="round" />
-          {/* Amber circle (on-speed) */}
-          <circle cx="12" cy="31" r="4.5" fill="none" stroke={aoaOn ? '#f59e0b' : '#3d3018'} strokeWidth="3" />
-          {/* Green chevron (fast) */}
-          <path d="M 6,46 L 12,54 L 18,46" fill="none" stroke={aoaFast ? '#10b981' : '#18362a'} strokeWidth="3" strokeLinecap="round" />
-        </g>
-
-        {/* Right canopy-sill Standby Whiskey Compass */}
-        <g transform="translate(955, 428)">
-          <rect x="-24" y="28" width="48" height="62" fill="#334155" stroke="#111827" strokeWidth="2" rx="3" />
-          <rect x="-32" y="-14" width="64" height="44" rx="8" fill="#14181d" stroke="#2d3748" strokeWidth="2.5" />
-          <rect x="-23" y="-4" width="46" height="22" rx="2" fill="#090c10" />
-          <text
-            x="0"
-            y="12"
-            fill="#e2e8f0"
-            fontFamily="JetBrains Mono, monospace"
-            fontSize="13"
-            fontWeight="700"
-            textAnchor="middle"
-          >
-            {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}°
-          </text>
-          <line x1="0" y1="-4" x2="0" y2="18" stroke="#ef4444" strokeWidth="1.3" opacity="0.85" />
-        </g>
-      </svg>
 
       {/* Low Altitude / Instructor Warning (always visible in peripheral view) */}
       {criticalAlt && (
@@ -605,8 +460,8 @@ export function Windscreen3D({
         >
           <AlertTriangle className="w-3.5 h-3.5" />
           {isVisualAlt
-            ? 'TOO LOW — COW LEGS / GROUND RUSH! PULL [W]'
-            : `LOW ALT (${Math.round(snapshot.altitudeFt)}') — PULL [W]`}
+            ? 'TOO LOW — COW LEGS / GROUND RUSH! PULL [S]'
+            : `LOW ALT (${Math.round(snapshot.altitudeFt)}') — PULL [S]`}
         </div>
       )}
 
@@ -634,7 +489,7 @@ export function Windscreen3D({
               e.stopPropagation();
               onAcknowledgeHazard(hz.id);
             }}
-            className="absolute bottom-[190px] md:bottom-[215px] left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-[#EF4444] text-white font-mono text-[11px] font-bold tracking-[0.05em] border border-[#FCA5A5] hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20"
+            className="absolute top-20 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-[#EF4444] text-white font-mono text-[11px] font-bold tracking-[0.05em] border border-[#FCA5A5] hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             SPOT: {hz.label}

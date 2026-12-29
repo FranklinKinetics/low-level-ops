@@ -40,8 +40,8 @@ export function FlightControls({
       dy /= len;
     }
     setKnob({ x: dx, y: dy });
-    // Pushing stick forward (dy < 0) pitches nose down (negative pitchDeg)
-    onStickChange(dx, -dy);
+    // Inverted realistic stick: pushing forward (dy < 0, drag UP) pitches nose DOWN; pulling back (dy > 0, drag DOWN) pitches nose UP
+    onStickChange(dx, dy);
   };
 
   const resetStick = () => {
@@ -63,7 +63,7 @@ export function FlightControls({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 bottom-[58px] md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
+      className={`pointer-events-none absolute inset-x-0 bottom-[228px] md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
         mapOpen ? 'hidden md:flex' : 'flex'
       }`}
     >
@@ -203,6 +203,13 @@ export function FlightControls({
             {/* Crosshair guides */}
             <div className="absolute inset-x-3 top-1/2 h-px bg-[#64748B]/40 -translate-y-1/2 pointer-events-none" />
             <div className="absolute inset-y-3 left-1/2 w-px bg-[#64748B]/40 -translate-x-1/2 pointer-events-none" />
+            {/* Realistic inverted pitch micro-labels */}
+            <span className="absolute top-1 left-1/2 -translate-x-1/2 font-mono text-[7px] font-bold text-[#94A3B8]/85 pointer-events-none leading-none">
+              DN
+            </span>
+            <span className="absolute bottom-1 left-1/2 -translate-x-1/2 font-mono text-[7px] font-bold text-[#94A3B8]/85 pointer-events-none leading-none">
+              UP
+            </span>
             {/* Stick knob */}
             <div
               className="absolute w-7 h-7 lg:w-9 lg:h-9 rounded-full bg-[#1E293B]/95 border-2 border-[#38BDF8] shadow-lg pointer-events-none -translate-x-1/2 -translate-y-1/2"

@@ -2,6 +2,7 @@ import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Compass, Eye, Layers, Lock } from 'lucide-react';
 import { buildLegTickPoints } from '../engine/geo';
+import { buildLegSpotHeights } from '../engine/routes';
 import { formatSimTime } from '../engine/ScoringEngine';
 import type { FiveTSubItems, NextLegSubItems, SimSnapshot } from '../engine/types';
 
@@ -58,6 +59,7 @@ export function VfrMapSheet({
 
       const ticksL1 = buildLegTickPoints(leg1.startPoint, leg1.plannedTrackDeg, leg1.durationSec, leg1.distanceNm);
       const ticksL2 = buildLegTickPoints(leg2.startPoint, leg2.plannedTrackDeg, leg2.durationSec, leg2.distanceNm);
+      const spotHeights = [...buildLegSpotHeights(leg1), ...buildLegSpotHeights(leg2)];
 
       const waypointsList = [
         { label: 'IP', color: '#e11d48', point: leg1.startPoint },
@@ -222,6 +224,33 @@ export function VfrMapSheet({
           c.setAttribute('stroke-width', '2');
           svg.appendChild(c);
         }
+
+        // VNC Spot Heights (rotate accurately in Track-Up / North-Up while keeping elevation text upright)
+        for (const sh of spotHeights) {
+          const pt = p(sh.point);
+          const dot = document.createElementNS(ns, 'circle');
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          dot.setAttribute('r', sh.isPeak ? '2.8' : '2.2');
+          dot.setAttribute('fill', sh.isPeak ? '#7c2d12' : '#111827');
+          dot.setAttribute('stroke', '#ffffff');
+          dot.setAttribute('stroke-width', '1.4');
+          svg.appendChild(dot);
+
+          const txt = document.createElementNS(ns, 'text');
+          txt.setAttribute('x', (pt.x + 5).toFixed(1));
+          txt.setAttribute('y', (pt.y + 3).toFixed(1));
+          txt.setAttribute('font-family', '"JetBrains Mono", monospace');
+          txt.setAttribute('font-size', sh.isPeak ? '10' : '9');
+          txt.setAttribute('font-weight', sh.isPeak ? '800' : '700');
+          txt.setAttribute('fill', sh.isPeak ? '#7c2d12' : '#0f172a');
+          txt.setAttribute('stroke', 'rgba(255,255,255,0.94)');
+          txt.setAttribute('stroke-width', '3');
+          txt.setAttribute('stroke-linejoin', 'round');
+          txt.setAttribute('paint-order', 'stroke');
+          txt.textContent = String(sh.elevationFt);
+          svg.appendChild(txt);
+        }
       };
 
       map.on('render', syncOverlay);
@@ -292,7 +321,7 @@ export function VfrMapSheet({
     <div className="fixed inset-0 top-11 z-30 pointer-events-none">
       <div
         id="vfr-map-sheet"
-        className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[60px] w-[94vw] h-[54dvh] max-h-[430px] md:left-auto md:translate-x-0 md:right-3 lg:right-6 md:bottom-[148px] md:w-[min(60vw,650px)] md:h-[min(56dvh,420px)] rounded-lg border-2 border-[#c9bba0]/80 bg-[#10151B]/95 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden"
+        className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[60px] w-[94vw] h-[54dvh] max-h-[430px] md:left-auto md:translate-x-0 md:top-3 md:bottom-auto md:right-4 lg:right-6 md:w-[min(56vw,620px)] md:h-[min(56dvh,420px)] rounded-lg border-2 border-[#c9bba0]/80 bg-[#10151B]/95 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden"
       >
         {/* Top Held-Up Chart Header */}
         <div className="shrink-0 h-9 px-2.5 flex items-center justify-between gap-1.5 bg-[#141A21] border-b border-[#26313E]">
@@ -429,8 +458,8 @@ export function VfrMapSheet({
                 </div>
               </div>
 
-              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/80 text-[#CBD5E1] font-mono text-[8.5px] pointer-events-none z-[3]">
-                NO GPS DOT · DRAG/PINCH
+              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/82 text-[#CBD5E1] font-mono text-[8.5px] pointer-events-none z-[3]">
+                NO GPS DOT · • 1865 = SPOT ELEV (MSL)
               </div>
             </div>
 

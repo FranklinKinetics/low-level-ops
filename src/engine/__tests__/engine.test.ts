@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
 import { bearingAndDistanceNm, destinationPoint, projectOnLeg } from '../geo';
-import { getRouteById } from '../routes';
+import { buildLegSpotHeights, getRouteById } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
 
@@ -24,6 +24,22 @@ describe('Geodetic CYMJ routes & projection math', () => {
     const proj = projectOnLeg(rightPt, l1.startPoint, l1.endPoint, l1.plannedTrackDeg);
     expect(proj.alongTrackNm).toBeCloseTo(6.0, 1);
     expect(proj.crossTrackNm).toBeCloseTo(0.75, 1);
+  });
+
+  it('generates 6 spot heights per leg within terrain bounds and marks the highest peak', () => {
+    const route = getRouteById('buffalo-pound');
+    for (const leg of route.legs) {
+      const spots = buildLegSpotHeights(leg);
+      expect(spots).toHaveLength(6);
+      const maxElev = Math.max(...spots.map((s) => s.elevationFt));
+      for (const s of spots) {
+        expect(s.elevationFt).toBeGreaterThanOrEqual(leg.terrainElevation.minFt - 5);
+        expect(s.elevationFt).toBeLessThanOrEqual(leg.terrainElevation.maxFt + 5);
+      }
+      const peaks = spots.filter((s) => s.isPeak);
+      expect(peaks.length).toBeGreaterThanOrEqual(1);
+      expect(peaks[0].elevationFt).toBe(maxElev);
+    }
   });
 });
 

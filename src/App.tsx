@@ -169,8 +169,8 @@ export default function App() {
       let sy = 0;
       if (k.has('a') || k.has('arrowleft')) sx -= 1;
       if (k.has('d') || k.has('arrowright')) sx += 1;
-      if (k.has('w') || k.has('arrowup')) sy += 1;
-      if (k.has('s') || k.has('arrowdown')) sy -= 1;
+      if (k.has('w') || k.has('arrowup')) sy -= 1;
+      if (k.has('s') || k.has('arrowdown')) sy += 1;
       engine.setStickInput(sx, sy);
     };
 

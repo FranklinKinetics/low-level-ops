@@ -577,3 +577,33 @@ export function getTerrainElevationAt(leg: LegPlan, distanceNm: number): number 
     Math.cos(distanceNm * 1.18 + phase * 1.7) * amp2Ft;
   return Math.max(minFt, Math.min(maxFt, raw));
 }
+
+export interface SpotHeight {
+  id: string;
+  point: GeoPoint;
+  elevationFt: number;
+  isPeak: boolean;
+}
+
+/** Generate 6 deterministic VNC-style spot height markers flanking a leg, derived from true terrain elevation. */
+export function buildLegSpotHeights(leg: LegPlan): SpotHeight[] {
+  const stations = [1.4, 3.6, 5.8, 7.8, 9.8, 11.2];
+  const offsets = [-1.4, 1.6, -1.7, 1.4, -1.3, 1.5];
+
+  const items: SpotHeight[] = stations.map((distNm, idx) => {
+    const alongPt = destinationPoint(leg.startPoint, leg.plannedTrackDeg, distNm);
+    const latOffset = offsets[idx];
+    const perpBearing = (leg.plannedTrackDeg + (latOffset >= 0 ? 90 : 270)) % 360;
+    const point = destinationPoint(alongPt, perpBearing, Math.abs(latOffset));
+    const elevationFt = Math.round(getTerrainElevationAt(leg, distNm) / 5) * 5;
+    return {
+      id: `sh-l${leg.legNumber}-${idx}`,
+      point,
+      elevationFt,
+      isPeak: false,
+    };
+  });
+
+  const maxElev = Math.max(...items.map((s) => s.elevationFt));
+  return items.map((s) => (s.elevationFt === maxElev ? { ...s, isPeak: true } : s));
+}

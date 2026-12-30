@@ -354,10 +354,12 @@ export function VfrMapSheet({
         }
 
         // Authentic 4-Cell CT-156 SMM Dog Boxes (gable roof always points along direction of travel)
+        const dogBoxCenters: Array<{ x: number; y: number }> = [];
         for (const { leg, box } of dogBoxes) {
           const sp = p(leg.startPoint);
           const ep = p(leg.endPoint);
           const anchor = p(box.anchorPoint);
+          dogBoxCenters.push({ x: anchor.x, y: anchor.y });
           const screenAngleDeg = (Math.atan2(ep.x - sp.x, -(ep.y - sp.y)) * 180) / Math.PI;
 
           const g = makeEl('g', {
@@ -449,6 +451,22 @@ export function VfrMapSheet({
           if (clampInView) {
             rx = Math.max(4, Math.min(Math.max(4, svgW - width - 4), rx));
             ry = Math.max(26, Math.min(Math.max(26, svgH - height - 22), ry));
+          }
+
+          // Avoid overlapping any 4-cell dog box (~64×82 rotated footprint)
+          for (const dbc of dogBoxCenters) {
+            const halfW = 38;
+            const halfH = 44;
+            const overlapX = rx < dbc.x + halfW && rx + width > dbc.x - halfW;
+            const overlapY = ry < dbc.y + halfH && ry + height > dbc.y - halfH;
+            if (overlapX && overlapY) {
+              const pushRight = dbc.x + halfW + 6;
+              const pushLeft = dbc.x - halfW - width - 6;
+              rx = pushRight + width <= svgW - 4 ? pushRight : Math.max(4, pushLeft);
+              if (clampInView) {
+                rx = Math.max(4, Math.min(Math.max(4, svgW - width - 4), rx));
+              }
+            }
           }
 
           makeEl('rect', {

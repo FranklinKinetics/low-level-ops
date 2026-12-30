@@ -1,0 +1,234 @@
+{
+ "format": 1,
+ "layout": 4,
+ "name": "ct156-2026-10-31-7c5fb23",
+ "draft": false,
+ "refused": false,
+ "files": [
+  {
+   "path": "high/ct156-cockpit-ao-body.jpg",
+   "bytes": 862728,
+   "sha256": "afedd7d2a10093aad756b37b390c697af1bf8719d7c415d1f84ee55be6021cef"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-canopy-rails.jpg",
+   "bytes": 225577,
+   "sha256": "faa9a796ab779820c1695d49397dcb8c65c0ddd65584d7641411a6b1ca8da579"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-forward-bow.jpg",
+   "bytes": 99604,
+   "sha256": "d030023544708de4939813704b61d3c45054a10cf41b19672b37fababca17409"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-gearHandleFront.jpg",
+   "bytes": 17973,
+   "sha256": "ae3d41ddaf1859f9614f9a7cab21119dfeb4b9bf0d373722c53b4791efd4e650"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-gearHandleRear.jpg",
+   "bytes": 18160,
+   "sha256": "e1e634cc0990c5cfd497e7de58768d4874320e46570445876b91bc98ee4835ec"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-gearPanel.jpg",
+   "bytes": 68778,
+   "sha256": "da9aea6635e5e63a94d44a1b6740bdac6ccd4f97c5b202754f380509e2d3fbd8"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-pcl.jpg",
+   "bytes": 213624,
+   "sha256": "047154f9aedabc4115b74276472c2ec11eb88b0d64525255a1d9941189cf1355"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-pclLeverFront.jpg",
+   "bytes": 59786,
+   "sha256": "ae2e8d1b6b562e5d277ab2329112eccc76ea8270f983008229bb116594f34798"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-pclLeverRear.jpg",
+   "bytes": 58584,
+   "sha256": "c3edbaf4ef5765d575de9f8cc9ea11a29949befa965dd6a71d3966bb589c9167"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-seat.jpg",
+   "bytes": 230803,
+   "sha256": "ae9f797ebc13b5ca299b7dbf90a91abe571086c962760a607e8cb03c77cad0a1"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-shade.jpg",
+   "bytes": 149039,
+   "sha256": "1afac31298627c9e78d2fc134c252f306aec10457bac4cfab6f788dac619449b"
+  },
+  {
+   "path": "high/ct156-cockpit-ao-stick.jpg",
+   "bytes": 61393,
+   "sha256": "42468cf24c3c3c377b6e1636991bf19cd183e2949f7aaf836bbbc7f5a545b5d6"
+  },
+  {
+   "path": "high/ct156-cockpit-normal-body.png",
+   "bytes": 141319,
+   "sha256": "9272aa01661b4aeef9c6c8f5687c14ec8d519e427f6e8c92a1f363e4319bd3a9"
+  },
+  {
+   "path": "high/ct156-cockpit.glb",
+   "bytes": 2866592,
+   "sha256": "824c03c0ec99fdeb2e0264085d61fe06c566b72e478305daf03166716ebdce12"
+  },
+  {
+   "path": "high/ct156-exterior-ao.jpg",
+   "bytes": 2670204,
+   "sha256": "a12ced7881ad55fa5bdf6744b419472d8c86d649469edf5bf522a080d80b1697"
+  },
+  {
+   "path": "high/ct156-exterior-mask.png",
+   "bytes": 814011,
+   "sha256": "52a8783de974c30f4efcdb558948c950d4f90d89a4af6e2e06d9d86407a8bf44"
+  },
+  {
+   "path": "high/ct156-exterior-normal.png",
+   "bytes": 407718,
+   "sha256": "db3b7966a0559ed3167fc8929244329bff7a42bd045b2d292b2d56a57ecc6871"
+  },
+  {
+   "path": "high/ct156-exterior-weather.png",
+   "bytes": 360473,
+   "sha256": "360681b7797da2b0384d87ed9bdd648cc8659a68c53730127cbd4577e7b61986"
+  },
+  {
+   "path": "high/ct156-exterior.glb",
+   "bytes": 2472004,
+   "sha256": "ec30856cef2eb89285689c9938d5ee33f774eae17216ba2145fe4a69ff91a6a4"
+  },
+  {
+   "path": "high/ct156-gear-ao.jpg",
+   "bytes": 266259,
+   "sha256": "cf9b55c9882f156c00d0c2974b4c6dabb937782703137d3d06724d4b389a10dd"
+  },
+  {
+   "path": "high/ct156-gear.glb",
+   "bytes": 160576,
+   "sha256": "b57628d548a1de813ebb4aebdbd39c91245b3e8144238c601d7ac4831dcb09f5"
+  },
+  {
+   "path": "high/ct156-pilots.glb",
+   "bytes": 1427956,
+   "sha256": "adffb3506de492706ebf6dd7a1b1ec91d362aa2a1e6af45589baacac9da80fa7"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-body.jpg",
+   "bytes": 263040,
+   "sha256": "8c5d3f2d5ed3c62af48a0e0fc8807bf564a1c1cb563f5dddebe22990a6b25fa4"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-canopy-rails.jpg",
+   "bytes": 76691,
+   "sha256": "3e18a6d465b42724ffa8a3d32ac16f790b257f26808c72d9d5fbc651383733ed"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-forward-bow.jpg",
+   "bytes": 33011,
+   "sha256": "ce2af3773e93fc0ca6b53b4fb953320b0445547fe8d68f0e73fe9d63b54ea0f6"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-gearHandleFront.jpg",
+   "bytes": 5849,
+   "sha256": "e7257247aee59a5d945aeb155e0006ee3712039519b7d55aff0dd25d9338215b"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-gearHandleRear.jpg",
+   "bytes": 5999,
+   "sha256": "a644a7c1b9eadda4d8e69e7039cacd0d4c84d2941d3c746359374f442395a832"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-gearPanel.jpg",
+   "bytes": 20697,
+   "sha256": "02c16f8e59d0085e1d0f8bce0ee73b81a9e6b0cfe62e155fcf4f2b77633d77c8"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-pcl.jpg",
+   "bytes": 52827,
+   "sha256": "b6f23bf1a475d2439c865b644977d98bfddcf8204f550c9f5c0449bf5d77bc6b"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-pclLeverFront.jpg",
+   "bytes": 18260,
+   "sha256": "89d359fa5d7d7b2ddb298024921cb9936cff8f93af5ab133635c88267064b3cc"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-pclLeverRear.jpg",
+   "bytes": 17906,
+   "sha256": "bc968db15a03f76606fe61db63687d61fd6b051bd851b6750e9aa4c898a860b1"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-seat.jpg",
+   "bytes": 70504,
+   "sha256": "92af19e7bae586a5bd104dc2d30c170a6139c9bf71978ca535d1f91780dc825e"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-shade.jpg",
+   "bytes": 39899,
+   "sha256": "d473cc33bd603d0a66ae82d96b69ee7734fed6b90c062dc38229ec196b17829d"
+  },
+  {
+   "path": "performance/ct156-cockpit-ao-stick.jpg",
+   "bytes": 19873,
+   "sha256": "95ba6901b9fcb95515e43818224e4eb4598a2939a8faa8062d74f84469e2ca2f"
+  },
+  {
+   "path": "performance/ct156-cockpit-normal-body.png",
+   "bytes": 21841,
+   "sha256": "b3d49f1226586f1b676ace39c287de65791969155c4d1bc45965c3fb994a4740"
+  },
+  {
+   "path": "performance/ct156-cockpit.glb",
+   "bytes": 1087008,
+   "sha256": "9733dce10621179129301413d690df428bcffbbe97cdc9fab66dda5f06ccd495"
+  },
+  {
+   "path": "performance/ct156-exterior-ao.jpg",
+   "bytes": 914733,
+   "sha256": "8dbafa71108a4126640810348608da7302d8d21a935c712c41447365c935706f"
+  },
+  {
+   "path": "performance/ct156-exterior-mask.png",
+   "bytes": 364651,
+   "sha256": "d9c16f8d12cd2760352486d15f0bbb9b71e8f3ce21cc7e1b711a1d0bf61b692c"
+  },
+  {
+   "path": "performance/ct156-exterior-normal.png",
+   "bytes": 602802,
+   "sha256": "3c8c1065cba76f8c1464bcf79cdc901e2de3e12a02a70d0be9e86b0f6e0c8d1b"
+  },
+  {
+   "path": "performance/ct156-exterior-weather.png",
+   "bytes": 96206,
+   "sha256": "3ed2fa4fc7b8c68978bc156509f7210dd581882284a5b02e7dc709e83d0a2f0b"
+  },
+  {
+   "path": "performance/ct156-exterior.glb",
+   "bytes": 708864,
+   "sha256": "82a130220377391555b40eeefcfe40326d22df3acc641d2f4d5cd100a28d8b2b"
+  },
+  {
+   "path": "performance/ct156-gear-ao.jpg",
+   "bytes": 83185,
+   "sha256": "b612d2aff8b729cc35db844217f20b79c7f55212264166086a5e63ca9d3636ee"
+  },
+  {
+   "path": "performance/ct156-gear.glb",
+   "bytes": 93864,
+   "sha256": "8ccdbcb9765b60a1c0844ceab7a44fff08692e25a2d06f34de5e0adab2fc7ae7"
+  },
+  {
+   "path": "performance/ct156-pilots.glb",
+   "bytes": 259996,
+   "sha256": "631add9c7f3f1a995605d4c20fa64baa796e31849d1fd41a072a68ea5d42c5e1"
+  },
+  {
+   "path": "ct156-points.json",
+   "bytes": 470833,
+   "sha256": "d63b21ba9d539b06cc3f1297eaf7afe51e8d8557682376bf4de64c749a943641"
+  }
+ ]
+}

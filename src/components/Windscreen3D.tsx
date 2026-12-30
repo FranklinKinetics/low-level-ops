@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Compass, EyeOff, Mic, Radio } from 'lucide-react';
+import { AlertTriangle, Compass, EyeOff, LayoutDashboard, Mic, Radio } from 'lucide-react';
+import {
+  getCockpitFovDeg,
+  type SharedCameraFrame,
+} from '../cockpit3d/Ct156CockpitScene';
 import {
   buildCameraBasis,
   PrairieRenderer3D,
@@ -15,8 +19,12 @@ interface Windscreen3DProps {
   snapshot: SimSnapshot;
   lookYawDeg: number;
   lookPitchDeg: number;
+  zoomed?: boolean;
   onFreeLookDelta: (dYaw: number, dPitch: number) => void;
   onRecenterLook: () => void;
+  onLookDownPanel?: () => void;
+  onCameraFrame?: (frame: SharedCameraFrame) => void;
+  onSceneClick?: (clientX: number, clientY: number) => boolean;
   onAcknowledgeHazard: (hazardId: string) => void;
   onReturnOutside: () => void;
 }
@@ -65,10 +73,10 @@ function geoToLocalXZ(
 }
 
 function getScanSectorLabel(yawDeg: number, pitchDeg: number): string {
-  if (pitchDeg <= -14 && Math.abs(yawDeg) < 28) return 'COCKPIT';
+  if (pitchDeg <= -14 && Math.abs(yawDeg) < 42) return 'COCKPIT';
   const a = Math.abs(yawDeg);
   if (a < 22) return 'PRIMARY';
-  if (a < 54) return yawDeg < 0 ? 'SEC L' : 'SEC R';
+  if (a < 58) return yawDeg < 0 ? 'SEC L' : 'SEC R';
   return yawDeg < 0 ? 'TER L' : 'TER R';
 }
 
@@ -77,8 +85,12 @@ export function Windscreen3D({
   snapshot,
   lookYawDeg,
   lookPitchDeg,
+  zoomed = false,
   onFreeLookDelta,
   onRecenterLook,
+  onLookDownPanel,
+  onCameraFrame,
+  onSceneClick,
   onAcknowledgeHazard,
   onReturnOutside,
 }: Windscreen3DProps) {
@@ -96,6 +108,8 @@ export function Windscreen3D({
   const targetLookPitchRef = useRef(lookPitchDeg);
   const smoothLookYawRef = useRef(lookYawDeg);
   const smoothLookPitchRef = useRef(lookPitchDeg);
+  const zoomedRef = useRef(zoomed);
+  const onCameraFrameRef = useRef(onCameraFrame);
   const cameraInitRef = useRef(false);
   const lastRafMsRef = useRef(0);
   const tilesLiveRef = useRef(false);
@@ -120,6 +134,14 @@ export function Windscreen3D({
     targetLookYawRef.current = lookYawDeg;
     targetLookPitchRef.current = lookPitchDeg;
   }, [lookYawDeg, lookPitchDeg]);
+
+  useEffect(() => {
+    zoomedRef.current = zoomed;
+  }, [zoomed]);
+
+  useEffect(() => {
+    onCameraFrameRef.current = onCameraFrame;
+  }, [onCameraFrame]);
 
   // Initialize zero-dependency 6-DOF WebGL prairie renderer
   useEffect(() => {
@@ -195,17 +217,34 @@ export function Windscreen3D({
           canvas.height = h * dpr;
         }
 
-        const lookDownDeg = h < 440 ? 10.5 : 8.5;
+        // Exact FOV + zero artificial lookDownDeg so outside horizon locks 1:1 with the Three.js CT-156 cockpit
+        const fovYDeg = getCockpitFovDeg(w, h, zoomedRef.current);
         const basis: CameraBasis = buildCameraBasis({
           headingDeg: smoothHdgRef.current,
           pitchDeg: smoothPitchRef.current,
           bankDeg: smoothBankRef.current,
           altitudeFt: smoothAltRef.current,
-          lookDownDeg,
-          fovYDeg: 74,
+          lookDownDeg: 0,
+          fovYDeg,
           aspect: w / h,
           lookYawDeg: smoothLookYawRef.current,
           lookPitchDeg: smoothLookPitchRef.current,
+        });
+
+        // 0. Synchronously render the 3D CT-156 cockpit overlay on the exact same camera frame
+        onCameraFrameRef.current?.({
+          headingDeg: smoothHdgRef.current,
+          pitchDeg: smoothPitchRef.current,
+          bankDeg: smoothBankRef.current,
+          altitudeFt: smoothAltRef.current,
+          lookYawDeg: smoothLookYawRef.current,
+          lookPitchDeg: smoothLookPitchRef.current,
+          fovYDeg,
+          zoomed: zoomedRef.current,
+          width: w,
+          height: h,
+          nowMs: now,
+          snapshot: snap,
         });
 
         // 1. Render unified WebGL sky + infinite prairie + Esri z=12/z=14 satellite tiles
@@ -694,20 +733,26 @@ export function Windscreen3D({
 
     if (wasDrag) return;
 
-    // Plain click/tap (no drag): return outside if heads-down, else check visible hazard hitboxes
-    if (headsDown) {
-      onReturnOutside();
+    // Plain click/tap (no drag): check outside hazard hitboxes, then 3D cockpit raycast, else return outside
+    if (!headsDown) {
+      const canvas = fxCanvasRef.current;
+      const rect = canvas ? canvas.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      for (const hb of hitboxesRef.current) {
+        if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {
+          onAcknowledgeHazard(hb.id);
+          return;
+        }
+      }
+    }
+
+    if (onSceneClick?.(e.clientX, e.clientY)) {
       return;
     }
-    const canvas = fxCanvasRef.current;
-    const rect = canvas ? canvas.getBoundingClientRect() : e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    for (const hb of hitboxesRef.current) {
-      if (Math.hypot(x - hb.x, y - hb.y) <= hb.r) {
-        onAcknowledgeHazard(hb.id);
-        return;
-      }
+
+    if (headsDown) {
+      onReturnOutside();
     }
   };
 
@@ -794,28 +839,51 @@ export function Windscreen3D({
         </button>
       )}
 
-      {/* Free-Look Scan Sector HUD Pill (ONLY visible when panned away from straight ahead) */}
-      {isLookPanned && (
-        <div
-          id="freelook-sector-pill"
-          className="absolute top-3 right-2.5 z-[23] flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0B0E11]/88 border border-[#38BDF8]/70 font-mono text-[10px] font-bold text-[#E0F2FE] shadow-lg"
-        >
-          <Compass className="w-3 h-3 text-[#38BDF8]" />
-          <span>{sectorLabel}</span>
+      {/* Free-Look Scan Sector & Quick Panel Pill */}
+      <div className="absolute top-3 right-2.5 z-[23] flex items-center gap-1.5">
+        {onLookDownPanel && (
           <button
-            id="btn-recenter-look"
+            id="btn-toggle-panel"
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              onRecenterLook();
+              if (headsDown) onRecenterLook();
+              else onLookDownPanel();
             }}
-            className="ml-0.5 px-1.5 py-0.5 rounded bg-[#1E293B] hover:bg-[#334155] border border-[#475569] text-[9px] text-[#FDE68A] cursor-pointer"
+            className={`px-2 py-1 rounded border font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-lg transition-colors ${
+              headsDown
+                ? 'bg-[#0284C7]/90 border-[#7DD3FC] text-white'
+                : 'bg-[#0B0E11]/82 hover:bg-[#1E293B]/90 border-[#475569] text-[#E2E8F0]'
+            }`}
           >
-            [R] CENTER
+            <LayoutDashboard className="w-3 h-3" />
+            <span>{headsDown ? 'OUT [R]' : 'PANEL [F]'}</span>
           </button>
-        </div>
-      )}
+        )}
+
+        {isLookPanned && !(headsDown && sectorLabel === 'COCKPIT') && (
+          <div
+            id="freelook-sector-pill"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0B0E11]/88 border border-[#38BDF8]/70 font-mono text-[10px] font-bold text-[#E0F2FE] shadow-lg"
+          >
+            <Compass className="w-3 h-3 text-[#38BDF8]" />
+            <span>{sectorLabel}</span>
+            <button
+              id="btn-recenter-look"
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRecenterLook();
+              }}
+              className="ml-0.5 px-1.5 py-0.5 rounded bg-[#1E293B] hover:bg-[#334155] border border-[#475569] text-[9px] text-[#FDE68A] cursor-pointer"
+            >
+              [R]
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* 126.7 MHz Radio Transcript Banner (always readable when muted) */}
       {snapshot.radioBanner && (
@@ -851,7 +919,7 @@ export function Windscreen3D({
         <div
           id="sim-alert-banner"
           className={`absolute ${
-            snapshot.radioBanner ? 'top-28' : 'top-3'
+            snapshot.radioBanner ? 'top-28' : 'top-11 sm:top-3'
           } left-1/2 -translate-x-1/2 max-w-[92%] sm:max-w-[52%] truncate px-3 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold border pointer-events-none z-[22] ${
             snapshot.alertBanner.severity === 'critical'
               ? 'bg-[#3B1215]/92 border-[#EF4444] text-[#FCA5A5]'

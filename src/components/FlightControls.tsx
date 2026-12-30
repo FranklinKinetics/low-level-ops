@@ -63,7 +63,7 @@ export function FlightControls({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 bottom-[285px] md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
+      className={`pointer-events-none absolute inset-x-0 bottom-14 md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
         mapOpen ? 'hidden md:flex' : 'flex'
       }`}
     >

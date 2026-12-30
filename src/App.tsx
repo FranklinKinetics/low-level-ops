@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RadioAudio } from './audio/RadioAudio';
 import { parseVoiceCommand, VoicePTTController } from './audio/VoicePTT';
-import { CockpitCanopySurround } from './components/CockpitCanopySurround';
+import { Cockpit3D } from './components/Cockpit3D';
 import { DebriefScreen } from './components/DebriefScreen';
 import { FlightControls } from './components/FlightControls';
-import { HarvardPanel } from './components/HarvardPanel';
 import { PreFlightScreen } from './components/PreFlightScreen';
 import { TopBar } from './components/TopBar';
 import { VfrMapSheet } from './components/VfrMapSheet';
 import { Windscreen3D } from './components/Windscreen3D';
 import { WorkflowStrip } from './components/WorkflowStrip';
+import type { Ct156PickResult, SharedCameraFrame } from './cockpit3d/Ct156CockpitScene';
 import { getRouteById, pickRandomRoute } from './engine/routes';
 import { SimEngine } from './engine/SimEngine';
 import type {
@@ -34,33 +34,50 @@ export default function App() {
   const [selectedRouteId, setSelectedRouteId] = useState<string>('random');
   const [lookYawDeg, setLookYawDeg] = useState(0);
   const [lookPitchDeg, setLookPitchDeg] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
   const lookRef = useRef({ yaw: 0, pitch: 0 });
+  const cockpitRenderRef = useRef<((frame: SharedCameraFrame) => void) | null>(null);
+  const cockpitPickRef = useRef<((clientX: number, clientY: number) => Ct156PickResult) | null>(null);
   const lastScanAwardMsRef = useRef(0);
   const voiceRef = useRef<VoicePTTController | null>(null);
   const heldKeysRef = useRef<Set<string>>(new Set());
 
+  const setHeadLook = useCallback((yaw: number, pitch: number) => {
+    const clampedYaw = Math.max(-160, Math.min(160, yaw));
+    const clampedPitch = Math.max(-75, Math.min(75, pitch));
+    lookRef.current = { yaw: clampedYaw, pitch: clampedPitch };
+    setLookYawDeg(clampedYaw);
+    setLookPitchDeg(clampedPitch);
+  }, []);
+
   const handleRecenterLook = useCallback(() => {
-    lookRef.current = { yaw: 0, pitch: 0 };
-    setLookYawDeg(0);
-    setLookPitchDeg(0);
-    if (engine.getSnapshot().focusZone !== 'map') {
-      engine.setFocusZone('outside');
-    }
-  }, [engine]);
+    setHeadLook(0, 0);
+    engine.setFocusZone('outside');
+  }, [engine, setHeadLook]);
+
+  const lookAtPanel = useCallback(
+    (zone: 'flight' | 'systems' | 'comms') => {
+      const targetYaw = zone === 'systems' ? 10 : zone === 'comms' ? 4 : 0;
+      setHeadLook(targetYaw, -26);
+      engine.setFocusZone(zone);
+    },
+    [engine, setHeadLook],
+  );
 
   const handleFreeLookDelta = useCallback(
     (dYaw: number, dPitch: number) => {
-      const nextYaw = Math.max(-85, Math.min(85, lookRef.current.yaw + dYaw));
-      const nextPitch = Math.max(-28, Math.min(20, lookRef.current.pitch + dPitch));
+      const nextYaw = Math.max(-160, Math.min(160, lookRef.current.yaw + dYaw));
+      const nextPitch = Math.max(-75, Math.min(75, lookRef.current.pitch + dPitch));
       lookRef.current = { yaw: nextYaw, pitch: nextPitch };
       setLookYawDeg(nextYaw);
       setLookPitchDeg(nextPitch);
 
       const curZone = engine.getSnapshot().focusZone;
       if (curZone !== 'map') {
-        if (nextPitch <= -14 && Math.abs(nextYaw) < 28) {
-          if (curZone === 'outside') engine.setFocusZone('flight');
-        } else if (nextPitch > -10 || Math.abs(nextYaw) >= 28) {
+        if (nextPitch <= -14 && Math.abs(nextYaw) < 42) {
+          const wantZone: FocusZone = nextYaw >= 10 ? 'systems' : 'flight';
+          if (curZone === 'outside') engine.setFocusZone(wantZone);
+        } else if (nextPitch > -10 || Math.abs(nextYaw) >= 45) {
           if (curZone !== 'outside') engine.setFocusZone('outside');
         }
       }
@@ -74,6 +91,70 @@ export default function App() {
       }
     },
     [engine],
+  );
+
+  const handleCameraFrame = useCallback((frame: SharedCameraFrame) => {
+    cockpitRenderRef.current?.(frame);
+  }, []);
+
+  const handleSceneClick = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      const pick = cockpitPickRef.current?.(clientX, clientY);
+      if (!pick || !pick.hitPanel) return false;
+
+      const cur = engine.getSnapshot();
+      const key = pick.screenKey?.toLowerCase() ?? null;
+
+      // If looking outside, clicking any part of the 3D panel tilts down to inspect it crisply
+      if (cur.focusZone === 'outside') {
+        const isEng = key === 'trq' || key === 'itt' || key === 'np' || key === 'annun';
+        lookAtPanel(isEng ? 'systems' : key === 'rmu' ? 'comms' : 'flight');
+        return true;
+      }
+
+      if (cur.focusZone === 'map') return false;
+
+      // Already looking at panel: clicking specific 3D instrument triggers its workflow action
+      if (key === 'clock') {
+        engine.triggerHack();
+        return true;
+      }
+      if (key === 'eadi' || key === 'ehsi' || key === 'asi' || key === 'alt' || key === 'vsi' || key === 'stby') {
+        engine.triggerHaaCheck();
+        engine.acknowledgeHaalScan();
+        return true;
+      }
+      if (key === 'trq') {
+        engine.checkSystemsGauge('fuel');
+        return true;
+      }
+      if (key === 'itt') {
+        engine.checkSystemsGauge('engineTemp');
+        return true;
+      }
+      if (key === 'np') {
+        if (!cur.systems.hydraulics.checked) engine.checkSystemsGauge('hydraulics');
+        else engine.checkSystemsGauge('oilPressure');
+        return true;
+      }
+      if (key === 'annun') {
+        const order = ['fuel', 'hydraulics', 'engineTemp', 'oilPressure'] as const;
+        const next = order.find((k) => !cur.systems[k].checked);
+        if (next) engine.checkSystemsGauge(next);
+        return true;
+      }
+      if (key === 'gps') {
+        const denial = cur.visualDenial?.active && cur.visualDenial.target === 'gsCheck';
+        engine.completeGsCheck(denial ? 'fallbackTiming' : 'visual');
+        return true;
+      }
+      if (key === 'rmu') {
+        engine.setFocusZone(cur.focusZone === 'comms' ? 'flight' : 'comms');
+        return true;
+      }
+      return true;
+    },
+    [engine, lookAtPanel],
   );
 
   const dispatchVoiceActions = useCallback(
@@ -219,12 +300,23 @@ export default function App() {
 
     const toggleZone = (target: FocusZone) => {
       const cur = engine.getSnapshot().focusZone;
-      engine.setFocusZone(cur === target ? 'outside' : target);
+      if (cur === target) {
+        handleRecenterLook();
+      } else if (target === 'flight' || target === 'systems' || target === 'comms') {
+        lookAtPanel(target);
+      } else {
+        engine.setFocusZone(target);
+      }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+      if (e.key === 'Shift') {
+        setZoomed(true);
+        return;
+      }
 
       const key = e.key.toLowerCase();
 
@@ -286,6 +378,10 @@ export default function App() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        setZoomed(false);
+        return;
+      }
       const key = e.key.toLowerCase();
       if (e.code === 'Space' && snap.inputMode === 'voice') {
         e.preventDefault();
@@ -300,6 +396,7 @@ export default function App() {
 
     const onBlur = () => {
       heldKeysRef.current.clear();
+      setZoomed(false);
       engine.setStickInput(0, 0);
     };
 
@@ -311,7 +408,7 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [engine, snap.phase, snap.inputMode, handleRecenterLook]);
+  }, [engine, snap.phase, snap.inputMode, handleRecenterLook, lookAtPanel]);
 
   const handleLaunch = (overrideDiff?: DifficultyMode) => {
     audioRef.current?.unlock();
@@ -432,23 +529,23 @@ export default function App() {
           snapshot={snap}
           lookYawDeg={lookYawDeg}
           lookPitchDeg={lookPitchDeg}
+          zoomed={zoomed}
           onFreeLookDelta={handleFreeLookDelta}
           onRecenterLook={handleRecenterLook}
+          onLookDownPanel={() => lookAtPanel('flight')}
+          onCameraFrame={handleCameraFrame}
+          onSceneClick={handleSceneClick}
           onAcknowledgeHazard={(id) => engine.acknowledgeHazard(id)}
-          onReturnOutside={() => engine.setFocusZone('outside')}
+          onReturnOutside={handleRecenterLook}
         />
 
-        {/* Layer 1b: Full-Surround Circular Grey CT-156 Canopy Bow, Mirrors & Side Tub Walls */}
-        <CockpitCanopySurround lookYawDeg={lookYawDeg} lookPitchDeg={lookPitchDeg} />
-
-        {/* Layer 2: Centered Tapered Harvard II Instrument Panel (flanked by open prairie on md+) */}
-        <HarvardPanel
+        {/* Layer 2: True 3D Three.js CT-156 Harvard II Cockpit & Airframe (synced single-RAF) */}
+        <Cockpit3D
           snapshot={snap}
-          lookYawDeg={lookYawDeg}
-          lookPitchDeg={lookPitchDeg}
-          onFocusZone={(zone) => engine.setFocusZone(zone)}
+          renderCallbackRef={cockpitRenderRef}
+          pickCallbackRef={cockpitPickRef}
+          onReturnOutside={handleRecenterLook}
           onTriggerHack={() => engine.triggerHack()}
-          onTriggerHaa={() => engine.triggerHaaCheck()}
           onCompleteGs={(mode) => engine.completeGsCheck(mode)}
           onCheckGauge={(k) => engine.checkSystemsGauge(k)}
           onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
@@ -463,7 +560,7 @@ export default function App() {
           onAdvanceFiveT={() => engine.advanceFiveT()}
           onCompleteGs={(mode) => engine.completeGsCheck(mode)}
           onCompleteOpsCompress={() => engine.completeOpsCheck('compressFuel')}
-          onOpenSystems={() => engine.setFocusZone('systems')}
+          onOpenSystems={() => lookAtPanel('systems')}
           onOpenMap={() => engine.setFocusZone('map')}
           onAdvanceTp={(fallback) =>
             engine.advanceTpBrief(fallback ? 'fallbackBigMed' : undefined)
@@ -487,7 +584,7 @@ export default function App() {
         {/* Layer 4: Compact Held-Up VFR Map & Paper Flow Card */}
         <VfrMapSheet
           snapshot={snap}
-          onClose={() => engine.setFocusZone('outside')}
+          onClose={handleRecenterLook}
           onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
           onAdvanceTp={(item) => engine.advanceTpBrief(item)}
           onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>

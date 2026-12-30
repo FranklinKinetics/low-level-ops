@@ -12,8 +12,8 @@ import {
   setPropStopped,
 } from './ooda/ui-kit/ct156-model.js';
 import {
+  getCockpitDpr,
   getCockpitFovDeg,
-  getEffectiveDpr,
   isMobileDevice,
   type CockpitDetail,
   type Ct156PickResult,
@@ -200,7 +200,7 @@ export class Ct156CockpitScene {
       powerPreference: 'high-performance',
     });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(getEffectiveDpr());
+    this.renderer.setPixelRatio(getCockpitDpr());
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.15, 60);
@@ -257,6 +257,7 @@ export class Ct156CockpitScene {
     if (w !== this.lastW || h !== this.lastH) {
       this.lastW = w;
       this.lastH = h;
+      this.renderer.setPixelRatio(getCockpitDpr());
       this.renderer.setSize(w, h, false);
     }
 
@@ -315,7 +316,8 @@ export class Ct156CockpitScene {
       zoomed: frame.zoomed,
       near: 0.15,
     });
-    if (this.camera.far !== 60) {
+    if (Math.abs(this.camera.fov - frame.fovYDeg) > 0.01 || this.camera.far !== 60) {
+      this.camera.fov = frame.fovYDeg;
       this.camera.far = 60;
       this.camera.updateProjectionMatrix();
     }

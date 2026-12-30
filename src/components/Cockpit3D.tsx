@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Eye, Fuel, Gauge, Radio, Thermometer, Timer } from 'lucide-react';
+import { Check, Eye, Fuel, Gauge, Radio, Thermometer, Timer, ZoomIn } from 'lucide-react';
 import {
   Ct156CockpitScene,
   type CockpitDetail,
@@ -11,6 +11,8 @@ import type { GaugeKey, SimSnapshot } from '../engine/types';
 interface Cockpit3DProps {
   snapshot: SimSnapshot;
   cockpitDetail: CockpitDetail;
+  zoomed: boolean;
+  onToggleZoom: () => void;
   renderCallbackRef: React.MutableRefObject<((frame: SharedCameraFrame) => void) | null>;
   pickCallbackRef: React.MutableRefObject<((clientX: number, clientY: number) => Ct156PickResult) | null>;
   onReturnOutside: () => void;
@@ -24,6 +26,8 @@ interface Cockpit3DProps {
 export function Cockpit3D({
   snapshot,
   cockpitDetail,
+  zoomed,
+  onToggleZoom,
   renderCallbackRef,
   pickCallbackRef,
   onReturnOutside,
@@ -200,6 +204,21 @@ export function Cockpit3D({
               </button>
             </div>
           )}
+
+          {/* Close-up Gauge Zoom Toggle (touch equivalent of holding Shift) */}
+          <button
+            id="btn-hd-zoom"
+            type="button"
+            onClick={onToggleZoom}
+            className={`px-2 py-1 rounded border font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+              zoomed
+                ? 'bg-[#0284C7] border-[#7DD3FC] text-white'
+                : 'bg-[#1E293B]/90 hover:bg-[#334155] border-[#475569] text-[#E2E8F0]'
+            }`}
+          >
+            <ZoomIn className="w-3 h-3" />
+            {zoomed ? '1.3×' : 'ZOOM'}
+          </button>
 
           {/* Snap Gaze Back Outside */}
           <button

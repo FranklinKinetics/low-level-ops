@@ -44,14 +44,30 @@ export function getEffectiveDpr(): number {
   return Math.min(window.devicePixelRatio || 1, 1.5);
 }
 
+/** Crisp retina DPR for the lightweight 3D cockpit instrument canvas (kept separate from terrain fill-rate DPR). */
+export function getCockpitDpr(): number {
+  if (typeof window === 'undefined') return 1;
+  return Math.min(window.devicePixelRatio || 1, 2);
+}
+
 /** Exact vertical FOV calculation matching ct156-cockpit.js without importing Three.js into the main bundle. */
-export function getCockpitFovDeg(width: number, height: number, zoomed = false): number {
+export function getCockpitFovDeg(
+  width: number,
+  height: number,
+  zoomScale: boolean | number = 1,
+): number {
   const aspect = Math.max(width, 1) / Math.max(height, 1);
   const fov =
     aspect >= 1
       ? BASE_FOV_DEG
       : 2 * Math.atan(Math.tan((BASE_FOV_DEG / 2) * DEG2RAD) / aspect) * RAD2DEG;
-  return zoomed
-    ? 2 * Math.atan(Math.tan((fov / 2) * DEG2RAD) / COCKPIT_ZOOM_TIMES) * RAD2DEG
+  const scale =
+    typeof zoomScale === 'boolean'
+      ? zoomScale
+        ? COCKPIT_ZOOM_TIMES
+        : 1
+      : Math.max(1, zoomScale);
+  return scale > 1.001
+    ? 2 * Math.atan(Math.tan((fov / 2) * DEG2RAD) / scale) * RAD2DEG
     : fov;
 }

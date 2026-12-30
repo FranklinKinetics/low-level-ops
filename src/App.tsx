@@ -9,6 +9,7 @@ import { Windscreen3D } from './components/Windscreen3D';
 import { WorkflowStrip } from './components/WorkflowStrip';
 import {
   getDefaultCockpitDetail,
+  isMobileDevice,
   type CockpitDetail,
   type Ct156PickResult,
   type SharedCameraFrame,
@@ -59,13 +60,15 @@ export default function App() {
 
   const handleRecenterLook = useCallback(() => {
     setHeadLook(0, 0);
+    setZoomed(false);
     engine.setFocusZone('outside');
   }, [engine, setHeadLook]);
 
   const lookAtPanel = useCallback(
     (zone: 'flight' | 'systems' | 'comms') => {
       const targetYaw = zone === 'systems' ? 10 : zone === 'comms' ? 4 : 0;
-      setHeadLook(targetYaw, -26);
+      const targetPitch = isMobileDevice() ? -20 : -24;
+      setHeadLook(targetYaw, targetPitch);
       engine.setFocusZone(zone);
     },
     [engine, setHeadLook],
@@ -539,6 +542,7 @@ export default function App() {
           lookYawDeg={lookYawDeg}
           lookPitchDeg={lookPitchDeg}
           zoomed={zoomed}
+          onToggleZoom={() => setZoomed((z) => !z)}
           onFreeLookDelta={handleFreeLookDelta}
           onRecenterLook={handleRecenterLook}
           onLookDownPanel={() => lookAtPanel('flight')}
@@ -553,6 +557,8 @@ export default function App() {
           <Cockpit3D
             snapshot={snap}
             cockpitDetail={cockpitDetail}
+            zoomed={zoomed}
+            onToggleZoom={() => setZoomed((z) => !z)}
             renderCallbackRef={cockpitRenderRef}
             pickCallbackRef={cockpitPickRef}
             onReturnOutside={handleRecenterLook}

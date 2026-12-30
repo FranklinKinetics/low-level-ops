@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Compass, EyeOff, LayoutDashboard, Mic, Radio } from 'lucide-react';
+import { AlertTriangle, Compass, EyeOff, LayoutDashboard, Mic, Radio, ZoomIn } from 'lucide-react';
 import {
   getCockpitFovDeg,
   getEffectiveDpr,
@@ -21,6 +21,7 @@ interface Windscreen3DProps {
   lookYawDeg: number;
   lookPitchDeg: number;
   zoomed?: boolean;
+  onToggleZoom?: () => void;
   onFreeLookDelta: (dYaw: number, dPitch: number) => void;
   onRecenterLook: () => void;
   onLookDownPanel?: () => void;
@@ -87,6 +88,7 @@ export function Windscreen3D({
   lookYawDeg,
   lookPitchDeg,
   zoomed = false,
+  onToggleZoom,
   onFreeLookDelta,
   onRecenterLook,
   onLookDownPanel,
@@ -109,6 +111,7 @@ export function Windscreen3D({
   const targetLookPitchRef = useRef(lookPitchDeg);
   const smoothLookYawRef = useRef(lookYawDeg);
   const smoothLookPitchRef = useRef(lookPitchDeg);
+  const smoothZoomRef = useRef(1);
   const zoomedRef = useRef(zoomed);
   const onCameraFrameRef = useRef(onCameraFrame);
   const cameraInitRef = useRef(false);
@@ -218,8 +221,24 @@ export function Windscreen3D({
           canvas.height = h * dpr;
         }
 
+        // Smooth auto-zoom on look-down so portrait phones see large legible gauges
+        const isCockpitLook =
+          snap.focusZone === 'flight' ||
+          snap.focusZone === 'systems' ||
+          snap.focusZone === 'comms';
+        const isPortraitOrNarrow = w < h || w < 768;
+        const targetZoom = zoomedRef.current
+          ? 2.45
+          : isCockpitLook
+            ? isPortraitOrNarrow
+              ? 1.32
+              : 1.28
+            : 1.0;
+        const zoomAlpha = 1 - Math.exp(-12 * dt);
+        smoothZoomRef.current += (targetZoom - smoothZoomRef.current) * zoomAlpha;
+
         // Exact FOV + zero artificial lookDownDeg so outside horizon locks 1:1 with the Three.js CT-156 cockpit
-        const fovYDeg = getCockpitFovDeg(w, h, zoomedRef.current);
+        const fovYDeg = getCockpitFovDeg(w, h, smoothZoomRef.current);
         const basis: CameraBasis = buildCameraBasis({
           headingDeg: smoothHdgRef.current,
           pitchDeg: smoothPitchRef.current,
@@ -842,6 +861,27 @@ export function Windscreen3D({
 
       {/* Free-Look Scan Sector & Quick Panel Pill */}
       <div className="absolute top-3 right-2.5 z-[23] flex items-center gap-1.5">
+        {onToggleZoom && (
+          <button
+            id="btn-toggle-zoom"
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleZoom();
+            }}
+            aria-label="Toggle close-up zoom"
+            className={`px-2 py-1 rounded border font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-lg transition-colors ${
+              zoomed
+                ? 'bg-[#0284C7]/90 border-[#7DD3FC] text-white'
+                : 'bg-[#0B0E11]/82 hover:bg-[#1E293B]/90 border-[#475569] text-[#E2E8F0]'
+            }`}
+          >
+            <ZoomIn className="w-3 h-3" />
+            <span className="hidden sm:inline">{zoomed ? '2.5×' : 'ZOOM'}</span>
+          </button>
+        )}
+
         {onLookDownPanel && (
           <button
             id="btn-toggle-panel"

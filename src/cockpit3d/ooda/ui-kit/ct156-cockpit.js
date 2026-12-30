@@ -1698,11 +1698,6 @@ function dial(ctx, { cx, cy, r, from, to, sweepDeg, startDeg = 0, major, minor, 
     if (big) label(ctx, labelOf(n), cx + Math.cos(a) * r * 0.64, cy + Math.sin(a) * r * 0.64, r * 0.2 * labelScale, INK);
   }
   label(ctx, name, cx, cy - r * 0.32, r * 0.18);
-  if (readout !== null) {
-    ctx.fillStyle = '#000';
-    ctx.fillRect(cx - r * 0.42, cy + r * 0.2, r * 0.84, r * 0.3);
-    label(ctx, readout, cx, cy + r * 0.35, r * 0.24, INK);
-  }
   if (Number.isFinite(value)) {
     const a = angleOf(Math.max(from, Math.min(to, value)));
     ctx.strokeStyle = '#ffffff';
@@ -1716,6 +1711,14 @@ function dial(ctx, { cx, cy, r, from, to, sweepDeg, startDeg = 0, major, minor, 
   ctx.beginPath();
   ctx.arc(cx, cy, Math.max(2, r * 0.08), 0, Math.PI * 2);
   ctx.fill();
+  if (readout !== null) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(cx - r * 0.5, cy + r * 0.17, r * 1.0, r * 0.36);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - r * 0.5, cy + r * 0.17, r * 1.0, r * 0.36);
+    label(ctx, readout, cx, cy + r * 0.35, r * 0.29, '#ffffff');
+  }
   glare(ctx, cx, cy, r);
 }
 
@@ -1890,10 +1893,10 @@ function altimeter(ctx, cx, cy, r, altFt) {
   const alt = Number.isFinite(altFt) ? altFt : NaN;
   dial(ctx, { cx, cy, r, from: 0, to: 1000, sweepDeg: 360, major: 100, minor: 20, name: 'ALT', value: Number.isFinite(alt) ? ((alt % 1000) + 1000) % 1000 : NaN, readout: null, labelOf: (n) => (n === 1000 ? '' : String(n / 100)) });
   const text = Number.isFinite(alt) ? num(alt) : '—';
-  ctx.fillStyle = '#000'; ctx.strokeStyle = 'rgba(232, 237, 242, 0.7)'; ctx.lineWidth = 1;
-  ctx.fillRect(cx - r * 0.5, cy + r * 0.08, r * 1.0, r * 0.28); ctx.strokeRect(cx - r * 0.5, cy + r * 0.08, r * 1.0, r * 0.28);
-  label(ctx, text, cx, cy + r * 0.22, r * 0.22, INK);
-  label(ctx, '29.92 IN', cx, cy + r * 0.45, r * 0.12, '#7fd18a');
+  ctx.fillStyle = '#000'; ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'; ctx.lineWidth = 1.5;
+  ctx.fillRect(cx - r * 0.56, cy + r * 0.05, r * 1.12, r * 0.34); ctx.strokeRect(cx - r * 0.56, cy + r * 0.05, r * 1.12, r * 0.34);
+  label(ctx, text, cx, cy + r * 0.22, r * 0.29, '#ffffff');
+  label(ctx, '29.92 IN', cx, cy + r * 0.49, r * 0.14, '#7fd18a');
 }
 
 /**
@@ -1931,7 +1934,7 @@ function arcGauge(ctx, cx, cy, r, name, bands = [[0, 0.8, '#2fbf4f'], [0.8, 1, '
  * show (ENGINE_LIVE's keys); any one missing shows as above. With no `e` the picture is exactly the static one.
  */
 function engineDisplay(ctx, s, name, e = null) {
-  const px = s.h * 0.07;
+  const px = s.h * 0.084;
   /** @type {(u: number, v: number) => [number, number]} */
   const at = (u, v) => [s.x + s.w * u, s.y + s.h * v];
   const val = (key) => (e && Number.isFinite(e[key]) ? e[key] : null);
@@ -2075,13 +2078,13 @@ function drawInstrument(ctx, kind, b, h, inst = {}) {
       screws(ctx, b.x, b.y, b.w, b.h, b.w * 0.07, Math.max(1.5, b.w * 0.025));
       label(ctx, 'M850', cx, b.y + b.h * 0.1, b.h * 0.07, INK);
       label(ctx, 'CHRONOMETER', cx, b.y + b.h * 0.18, b.h * 0.06, INK);
-      ctx.fillStyle = h?.clockPreIp ? '#d6b876' : '#8f9a84';
-      ctx.fillRect(b.x + b.w * 0.14, b.y + b.h * 0.25, b.w * 0.72, b.h * 0.3);
-      ctx.fillStyle = h?.clockPreIp ? '#6b3800' : '#1d2219';
-      ctx.font = `bold ${Math.round(b.h * 0.23)}px monospace`;
+      ctx.fillStyle = h?.clockPreIp ? '#d6b876' : '#96a28a';
+      ctx.fillRect(b.x + b.w * 0.1, b.y + b.h * 0.23, b.w * 0.8, b.h * 0.34);
+      ctx.fillStyle = h?.clockPreIp ? '#5a2e00' : '#0f140d';
+      ctx.font = `bold ${Math.round(b.h * 0.28)}px monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(h?.clockText ?? h?.zulu ?? '--:--', cx, b.y + b.h * 0.41);
+      ctx.fillText(h?.clockText ?? h?.zulu ?? '--:--', cx, b.y + b.h * 0.405);
       ['GMT', 'LT', 'FT', 'ET'].forEach((t, k) => label(ctx, t, b.x + b.w * (0.22 + k * 0.19), b.y + b.h * 0.6, b.h * 0.05, INK));
       ['SELECT', 'CONTROL'].forEach((t, k) => {
         const x = b.x + b.w * (0.3 + k * 0.4);
@@ -2184,16 +2187,16 @@ function drawInstrument(ctx, kind, b, h, inst = {}) {
       // Its top tenth sits under the EADI's frame from the seat, so the heading box and labels start below it.
       const er = Math.min(sc.w, sc.h) * 0.37;
       ehsi(ctx, sc.x + sc.w / 2, sc.y + sc.h * 0.58, er, h?.headingDeg, h?.targetTrackDeg);
-      headingBox(ctx, sc.x + sc.w / 2, sc.y + sc.h * 0.1, sc.h * 0.05, h?.headingDeg);
+      headingBox(ctx, sc.x + sc.w / 2, sc.y + sc.h * 0.1, sc.h * 0.062, h?.headingDeg);
       const trkText = Number.isFinite(h?.targetTrackDeg)
         ? `TRK ${String(Math.round(((h.targetTrackDeg % 360) + 360) % 360) || 360).padStart(3, '0')}`
         : 'HDG ---';
       const gsText = Number.isFinite(h?.gsKt) ? `GS ${Math.round(h.gsKt)} KT` : 'CRS ---';
       const nmText = Number.isFinite(h?.distNm) ? `${h.distNm.toFixed(1)} NM` : '--- NM';
-      label(ctx, trkText, sc.x + sc.w * 0.04, sc.y + sc.h * 0.13, sc.h * 0.045, '#e066e0', 'left');
-      label(ctx, gsText, sc.x + sc.w * 0.96, sc.y + sc.h * 0.13, sc.h * 0.045, '#7fd18a', 'right');
-      label(ctx, 'FMS1', sc.x + sc.w * 0.04, sc.y + sc.h * 0.95, sc.h * 0.045, '#7fd18a', 'left');
-      label(ctx, nmText, sc.x + sc.w * 0.96, sc.y + sc.h * 0.95, sc.h * 0.045, INK, 'right');
+      label(ctx, trkText, sc.x + sc.w * 0.03, sc.y + sc.h * 0.14, sc.h * 0.056, '#f084f0', 'left');
+      label(ctx, gsText, sc.x + sc.w * 0.97, sc.y + sc.h * 0.14, sc.h * 0.056, '#86efac', 'right');
+      label(ctx, 'FMS1', sc.x + sc.w * 0.03, sc.y + sc.h * 0.94, sc.h * 0.054, '#86efac', 'left');
+      label(ctx, nmText, sc.x + sc.w * 0.97, sc.y + sc.h * 0.94, sc.h * 0.056, '#ffffff', 'right');
       break;
     }
     case 'rmu': { // the radio management unit: its five radio lines, line keys each side, keys and knob under it

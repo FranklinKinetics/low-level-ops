@@ -37,6 +37,8 @@ export function buildCameraBasis(opts: {
   lookDownDeg: number;
   fovYDeg: number;
   aspect: number;
+  lookYawDeg?: number;
+  lookPitchDeg?: number;
 }): CameraBasis {
   const yaw = opts.headingDeg * DEG2RAD;
   const sinY = Math.sin(yaw);
@@ -46,47 +48,112 @@ export function buildCameraBasis(opts: {
   const right0: [number, number, number] = [cosY, 0, sinY];
   const up0: [number, number, number] = [0, 1, 0];
 
-  const pitchRad = (opts.pitchDeg - opts.lookDownDeg) * DEG2RAD;
-  const cosP = Math.cos(pitchRad);
-  const sinP = Math.sin(pitchRad);
+  const lookYaw = opts.lookYawDeg ?? 0;
+  const lookPitch = opts.lookPitchDeg ?? 0;
 
-  const forward: [number, number, number] = [
-    cosP * forward0[0] + sinP * up0[0],
-    cosP * forward0[1] + sinP * up0[1],
-    cosP * forward0[2] + sinP * up0[2],
+  if (Math.abs(lookYaw) < 1e-4 && Math.abs(lookPitch) < 1e-4) {
+    const pitchRad = (opts.pitchDeg - opts.lookDownDeg) * DEG2RAD;
+    const cosP = Math.cos(pitchRad);
+    const sinP = Math.sin(pitchRad);
+
+    const forward: [number, number, number] = [
+      cosP * forward0[0] + sinP * up0[0],
+      cosP * forward0[1] + sinP * up0[1],
+      cosP * forward0[2] + sinP * up0[2],
+    ];
+    const up1: [number, number, number] = [
+      -sinP * forward0[0] + cosP * up0[0],
+      -sinP * forward0[1] + cosP * up0[1],
+      -sinP * forward0[2] + cosP * up0[2],
+    ];
+
+    const rollRad = opts.bankDeg * DEG2RAD;
+    const cosR = Math.cos(rollRad);
+    const sinR = Math.sin(rollRad);
+
+    const right: [number, number, number] = [
+      cosR * right0[0] - sinR * up1[0],
+      cosR * right0[1] - sinR * up1[1],
+      cosR * right0[2] - sinR * up1[2],
+    ];
+    const up: [number, number, number] = [
+      sinR * right0[0] + cosR * up1[0],
+      sinR * right0[1] + cosR * up1[1],
+      sinR * right0[2] + cosR * up1[2],
+    ];
+
+    return {
+      forward,
+      right,
+      up,
+      heightM: Math.max(12, opts.altitudeFt * 0.3048),
+      fovYRad: opts.fovYDeg * DEG2RAD,
+      aspect: Math.max(0.25, opts.aspect),
+    };
+  }
+
+  // Full aircraft attitude basis (pitch -> roll), then pilot free-look head rotation (yaw around acUp, pitch around headRight)
+  const acPitchRad = opts.pitchDeg * DEG2RAD;
+  const cosAP = Math.cos(acPitchRad);
+  const sinAP = Math.sin(acPitchRad);
+  const acFwd: [number, number, number] = [
+    cosAP * forward0[0] + sinAP * up0[0],
+    cosAP * forward0[1] + sinAP * up0[1],
+    cosAP * forward0[2] + sinAP * up0[2],
   ];
-  const up1: [number, number, number] = [
-    -sinP * forward0[0] + cosP * up0[0],
-    -sinP * forward0[1] + cosP * up0[1],
-    -sinP * forward0[2] + cosP * up0[2],
+  const acUp1: [number, number, number] = [
+    -sinAP * forward0[0] + cosAP * up0[0],
+    -sinAP * forward0[1] + cosAP * up0[1],
+    -sinAP * forward0[2] + cosAP * up0[2],
   ];
 
-  // Positive roll right raises right horizon (ndcY of right horizon point > 0).
-  // In screen coords where ndcY = dot(d, up) / (vz * tanHalf):
-  // rotating right by -roll around forward tilts right side UP relative to camera right?
-  // Wait: if camera rolls right by +bankDeg, camera's right vector points DOWN in world (-sinR * up1),
-  // so a point on the right horizon (at world y=0, which is ABOVE the tilted-down right vector)
-  // gets a POSITIVE dot(d, up), i.e., ndcY > 0! Let's check:
-  // d_right = right0 (world horizontal right). dot(right0, up):
-  // with up = sinR * right0 + cosR * up1 => dot(right0, up) = +sinR > 0! YES!
   const rollRad = opts.bankDeg * DEG2RAD;
   const cosR = Math.cos(rollRad);
   const sinR = Math.sin(rollRad);
+  const acRight: [number, number, number] = [
+    cosR * right0[0] - sinR * acUp1[0],
+    cosR * right0[1] - sinR * acUp1[1],
+    cosR * right0[2] - sinR * acUp1[2],
+  ];
+  const acUp: [number, number, number] = [
+    sinR * right0[0] + cosR * acUp1[0],
+    sinR * right0[1] + cosR * acUp1[1],
+    sinR * right0[2] + cosR * acUp1[2],
+  ];
 
-  const right: [number, number, number] = [
-    cosR * right0[0] - sinR * up1[0],
-    cosR * right0[1] - sinR * up1[1],
-    cosR * right0[2] - sinR * up1[2],
+  // Positive lookYawDeg looks RIGHT (+acRight); negative looks LEFT (-acRight)
+  const hyRad = lookYaw * DEG2RAD;
+  const cosHY = Math.cos(hyRad);
+  const sinHY = Math.sin(hyRad);
+  const hFwd: [number, number, number] = [
+    cosHY * acFwd[0] + sinHY * acRight[0],
+    cosHY * acFwd[1] + sinHY * acRight[1],
+    cosHY * acFwd[2] + sinHY * acRight[2],
+  ];
+  const hRight: [number, number, number] = [
+    -sinHY * acFwd[0] + cosHY * acRight[0],
+    -sinHY * acFwd[1] + cosHY * acRight[1],
+    -sinHY * acFwd[2] + cosHY * acRight[2],
+  ];
+
+  // Pitch around head right vector (lookPitch - lookDownDeg)
+  const hpRad = (lookPitch - opts.lookDownDeg) * DEG2RAD;
+  const cosHP = Math.cos(hpRad);
+  const sinHP = Math.sin(hpRad);
+  const forward: [number, number, number] = [
+    cosHP * hFwd[0] + sinHP * acUp[0],
+    cosHP * hFwd[1] + sinHP * acUp[1],
+    cosHP * hFwd[2] + sinHP * acUp[2],
   ];
   const up: [number, number, number] = [
-    sinR * right0[0] + cosR * up1[0],
-    sinR * right0[1] + cosR * up1[1],
-    sinR * right0[2] + cosR * up1[2],
+    -sinHP * hFwd[0] + cosHP * acUp[0],
+    -sinHP * hFwd[1] + cosHP * acUp[1],
+    -sinHP * hFwd[2] + cosHP * acUp[2],
   ];
 
   return {
     forward,
-    right,
+    right: hRight,
     up,
     heightM: Math.max(12, opts.altitudeFt * 0.3048),
     fovYRad: opts.fovYDeg * DEG2RAD,

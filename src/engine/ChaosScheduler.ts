@@ -22,6 +22,7 @@ export function buildChaosSchedule(
     const leg1Factor = rand() >= 0.4;
     const leg1UseWind = rand() >= 0.5;
     const leg2DenialGs = rand() >= 0.5;
+    const towerRight = rand() >= 0.5;
 
     const events: ScheduledChaosEvent[] = [
       {
@@ -35,32 +36,55 @@ export function buildChaosSchedule(
           isFactor: leg1Factor,
         },
       },
-      leg1UseWind
-        ? {
-            id: 'w-l1-wind-1',
-            leg: 1,
-            triggerAt: 48,
-            kind: 'windShift',
-            triggered: false,
-            payload: {
-              headwindDelta: -22,
-              crosswindDriftDeg: 8,
-              windLabel: 'UNBRIEFED HEADWIND + X-WIND (22 KT)',
+      ...(leg1UseWind
+        ? [
+            {
+              id: 'w-l1-wind-1',
+              leg: 1 as const,
+              triggerAt: 48,
+              kind: 'windShift' as const,
+              triggered: false,
+              payload: {
+                headwindDelta: -22,
+                crosswindDriftDeg: 8,
+                windLabel: 'UNBRIEFED HEADWIND + X-WIND (22 KT)',
+              },
             },
-          }
-        : {
-            id: 'w-l1-tower-1',
-            leg: 1,
-            triggerAt: 108,
-            kind: 'hazard',
-            triggered: false,
-            payload: {
-              hazardKind: 'tower',
-              hazardLabel: 'UNLIT TOWER 490\' AGL',
-              hazardDuration: 15,
-              hazardXOffset: -0.18 + rand() * 0.36,
+            {
+              id: 'w-l1-tower-sec',
+              leg: 1 as const,
+              triggerAt: 102,
+              kind: 'hazard' as const,
+              triggered: false,
+              payload: {
+                hazardKind: 'tower' as const,
+                hazardLabel: "300' GUYED TOWER",
+                hazardDuration: 22,
+                hazardXOffset: towerRight ? 0.42 : -0.42,
+                hazardBearingOffsetDeg: towerRight ? 42 : -42,
+                hazardHeightFt: 300,
+                hazardSector: 'secondary' as const,
+              },
             },
-          },
+          ]
+        : [
+            {
+              id: 'w-l1-tower-1',
+              leg: 1 as const,
+              triggerAt: 106,
+              kind: 'hazard' as const,
+              triggered: false,
+              payload: {
+                hazardKind: 'tower' as const,
+                hazardLabel: "300' GUYED TOWER",
+                hazardDuration: 22,
+                hazardXOffset: towerRight ? 0.44 : -0.44,
+                hazardBearingOffsetDeg: towerRight ? 42 : -42,
+                hazardHeightFt: 300,
+                hazardSector: 'secondary' as const,
+              },
+            },
+          ]),
       {
         id: 'w-l2-denial-1',
         leg: 2,
@@ -84,13 +108,29 @@ export function buildChaosSchedule(
           isFactor: !leg1Factor,
         },
       },
+      {
+        id: 'w-l2-traffic-ter',
+        leg: 2,
+        triggerAt: 124,
+        kind: 'hazard',
+        triggered: false,
+        payload: {
+          hazardKind: 'traffic',
+          hazardLabel: "CROSSING TRAFFIC 500'",
+          hazardDuration: 20,
+          hazardXOffset: towerRight ? -0.58 : 0.58,
+          hazardBearingOffsetDeg: towerRight ? -66 : 66,
+          hazardHeightFt: 500,
+          hazardSector: 'tertiary',
+        },
+      },
     ];
     return events.sort((a, b) => a.leg - b.leg || a.triggerAt - b.triggerAt);
   }
 
   // difficulty === 'run' (Overload Mode)
   return [
-    // Leg 1: wind shift post-5T, overlapping factor radio + tower + oil trend during Ops Check, sun glare on TP small + non-factor distractor
+    // Leg 1: wind shift post-5T, overlapping factor radio + Primary comms mast + oil trend + Secondary 300' tower, glare & non-factor
     {
       id: 'r-l1-wind-1',
       leg: 1,
@@ -122,9 +162,28 @@ export function buildChaosSchedule(
       triggered: false,
       payload: {
         hazardKind: 'tower',
-        hazardLabel: 'POP-UP MAST 520\' AGL',
-        hazardDuration: 14,
-        hazardXOffset: 0.14,
+        hazardLabel: "480' COMMS MAST",
+        hazardDuration: 18,
+        hazardXOffset: 0.16,
+        hazardBearingOffsetDeg: 16,
+        hazardHeightFt: 480,
+        hazardSector: 'primary',
+      },
+    },
+    {
+      id: 'r-l1-tower-sec',
+      leg: 1,
+      triggerAt: 118,
+      kind: 'hazard',
+      triggered: false,
+      payload: {
+        hazardKind: 'tower',
+        hazardLabel: "300' GUYED TOWER",
+        hazardDuration: 22,
+        hazardXOffset: -0.44,
+        hazardBearingOffsetDeg: -44,
+        hazardHeightFt: 300,
+        hazardSector: 'secondary',
       },
     },
     {
@@ -163,7 +222,7 @@ export function buildChaosSchedule(
       },
     },
 
-    // Leg 2: birds + non-factor call, haze on GS checkpoint, factor conflict + crossing traffic during Ops, wind shift
+    // Leg 2: birds (Secondary) + non-factor call, haze on GS checkpoint, factor conflict + Tertiary crossing traffic, wind shift
     {
       id: 'r-l2-birds-1',
       leg: 2,
@@ -172,9 +231,12 @@ export function buildChaosSchedule(
       triggered: false,
       payload: {
         hazardKind: 'birds',
-        hazardLabel: 'WATERFOWL FLOCK 500\'',
-        hazardDuration: 13,
-        hazardXOffset: -0.22,
+        hazardLabel: "WATERFOWL FLOCK 500'",
+        hazardDuration: 18,
+        hazardXOffset: -0.38,
+        hazardBearingOffsetDeg: -38,
+        hazardHeightFt: 500,
+        hazardSector: 'secondary',
       },
     },
     {
@@ -219,9 +281,12 @@ export function buildChaosSchedule(
       triggered: false,
       payload: {
         hazardKind: 'traffic',
-        hazardLabel: 'CROSSING HELO 500\'',
-        hazardDuration: 14,
-        hazardXOffset: 0.25,
+        hazardLabel: "CROSSING HELO 500'",
+        hazardDuration: 22,
+        hazardXOffset: 0.62,
+        hazardBearingOffsetDeg: 68,
+        hazardHeightFt: 500,
+        hazardSector: 'tertiary',
       },
     },
     {

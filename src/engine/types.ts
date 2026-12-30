@@ -81,6 +81,9 @@ export interface WindscreenHazard {
   spawnedAt: number; // leg-relative sim sec
   passAt: number; // leg-relative sim sec
   xOffset: number; // -0.6 to 0.6 normalized screen offset
+  bearingOffsetDeg: number; // relative to planned track (-78..+78)
+  heightFt: number; // physical height (e.g. 300 ft for guyed towers)
+  sector: 'primary' | 'secondary' | 'tertiary';
   acknowledged: boolean;
   acknowledgedAt: number | null;
   missed: boolean;
@@ -177,6 +180,8 @@ export interface RouteTemplate {
   name: string;
   callsign: string;
   sector: string;
+  initialFuelLb: number;
+  ipVisualLandmark: string;
   description: string;
   legs: [LegPlan, LegPlan];
   radioPool: RadioCallTemplate[];
@@ -202,6 +207,9 @@ export interface ScheduledChaosEvent {
     hazardLabel?: string;
     hazardDuration?: number;
     hazardXOffset?: number;
+    hazardBearingOffsetDeg?: number;
+    hazardHeightFt?: number;
+    hazardSector?: 'primary' | 'secondary' | 'tertiary';
     denialKind?: 'glare' | 'haze';
     denialTarget?: 'gsCheck' | 'tpSmall';
     denialDuration?: number;
@@ -307,6 +315,8 @@ export interface SimSnapshot {
   legSimTime: number;
   legDistanceNm: number;
   revisedEtaSec: number | null;
+  ipCrossed: boolean;
+  preIpRemainingSec: number;
 
   // Aircraft state
   lat: number;

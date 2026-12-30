@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, EyeOff, Mic, Radio } from 'lucide-react';
+import { AlertTriangle, Compass, EyeOff, Mic, Radio } from 'lucide-react';
 import {
   buildCameraBasis,
   PrairieRenderer3D,
@@ -8,11 +8,15 @@ import {
 } from '../engine/PrairieRenderer3D';
 import { angleDiffDeg } from '../engine/ScoringEngine';
 import type { SimEngine } from '../engine/SimEngine';
-import type { SimSnapshot, WindscreenHazard } from '../engine/types';
+import type { GeoPoint, SimSnapshot, WindscreenHazard } from '../engine/types';
 
 interface Windscreen3DProps {
   engine: SimEngine;
   snapshot: SimSnapshot;
+  lookYawDeg: number;
+  lookPitchDeg: number;
+  onFreeLookDelta: (dYaw: number, dPitch: number) => void;
+  onRecenterLook: () => void;
   onAcknowledgeHazard: (hazardId: string) => void;
   onReturnOutside: () => void;
 }
@@ -25,6 +29,7 @@ interface HazardHitbox {
 }
 
 const DEG2RAD = Math.PI / 180;
+const METERS_PER_DEG_LAT = 111320;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -46,9 +51,34 @@ function bearingDistToLocalXZ(bearingDeg: number, distM: number): { x: number; z
   };
 }
 
+/** Convert a geodetic point into local world meters (+X=East, -Z=North) relative to aircraft lat/lng. */
+function geoToLocalXZ(
+  pt: GeoPoint,
+  refLat: number,
+  refLng: number,
+): { x: number; z: number } {
+  const cosLat = Math.cos(refLat * DEG2RAD);
+  return {
+    x: (pt.lng - refLng) * METERS_PER_DEG_LAT * cosLat,
+    z: -(pt.lat - refLat) * METERS_PER_DEG_LAT,
+  };
+}
+
+function getScanSectorLabel(yawDeg: number, pitchDeg: number): string {
+  if (pitchDeg <= -14 && Math.abs(yawDeg) < 28) return 'COCKPIT';
+  const a = Math.abs(yawDeg);
+  if (a < 22) return 'PRIMARY';
+  if (a < 54) return yawDeg < 0 ? 'SEC L' : 'SEC R';
+  return yawDeg < 0 ? 'TER L' : 'TER R';
+}
+
 export function Windscreen3D({
   engine,
   snapshot,
+  lookYawDeg,
+  lookPitchDeg,
+  onFreeLookDelta,
+  onRecenterLook,
   onAcknowledgeHazard,
   onReturnOutside,
 }: Windscreen3DProps) {
@@ -62,11 +92,34 @@ export function Windscreen3D({
   const smoothLatRef = useRef(0);
   const smoothLngRef = useRef(0);
   const smoothHdgRef = useRef(0);
+  const targetLookYawRef = useRef(lookYawDeg);
+  const targetLookPitchRef = useRef(lookPitchDeg);
+  const smoothLookYawRef = useRef(lookYawDeg);
+  const smoothLookPitchRef = useRef(lookPitchDeg);
   const cameraInitRef = useRef(false);
   const lastRafMsRef = useRef(0);
   const tilesLiveRef = useRef(false);
   const [tilesLive, setTilesLive] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [draggingLook, setDraggingLook] = useState(false);
+  const [inFovHazard, setInFovHazard] = useState<WindscreenHazard | null>(null);
+  const inFovIdRef = useRef<string | null>(null);
+
+  // Drag-to-free-look pointer state
+  const pointerStateRef = useRef<{
+    active: boolean;
+    id: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+  }>({ active: false, id: -1, startX: 0, startY: 0, lastX: 0, lastY: 0, moved: false });
+
+  useEffect(() => {
+    targetLookYawRef.current = lookYawDeg;
+    targetLookPitchRef.current = lookPitchDeg;
+  }, [lookYawDeg, lookPitchDeg]);
 
   // Initialize zero-dependency 6-DOF WebGL prairie renderer
   useEffect(() => {
@@ -89,7 +142,7 @@ export function Windscreen3D({
     };
   }, []);
 
-  // Unified 60fps 6-DOF WebGL render + 3D-projected FX overlay (TAD line, Lookout Hazards, active denial)
+  // Unified 60fps 6-DOF WebGL render + 3D-projected ground landmarks & P/S/T hazards
   useEffect(() => {
     let rafId = 0;
 
@@ -101,7 +154,7 @@ export function Windscreen3D({
           : 1 / 60;
       lastRafMsRef.current = now;
 
-      // Smooth 60fps interpolation of attitude, altitude, position, and heading
+      // Smooth 60fps interpolation of attitude, altitude, position, heading, and free-look head angles
       if (
         !cameraInitRef.current ||
         Math.abs(snap.lat - smoothLatRef.current) > 0.05 ||
@@ -114,16 +167,21 @@ export function Windscreen3D({
         smoothAltRef.current = snap.altitudeFt;
         smoothPitchRef.current = snap.pitchDeg;
         smoothBankRef.current = snap.bankDeg;
+        smoothLookYawRef.current = targetLookYawRef.current;
+        smoothLookPitchRef.current = targetLookPitchRef.current;
       } else {
         const attAlpha = 1 - Math.exp(-14 * dt);
         const altAlpha = 1 - Math.exp(-12 * dt);
         const posAlpha = 1 - Math.exp(-14 * dt);
+        const lookAlpha = 1 - Math.exp(-20 * dt);
         smoothPitchRef.current += (snap.pitchDeg - smoothPitchRef.current) * attAlpha;
         smoothBankRef.current += (snap.bankDeg - smoothBankRef.current) * attAlpha;
         smoothAltRef.current += (snap.altitudeFt - smoothAltRef.current) * altAlpha;
         smoothLatRef.current += (snap.lat - smoothLatRef.current) * posAlpha;
         smoothLngRef.current += (snap.lng - smoothLngRef.current) * posAlpha;
         smoothHdgRef.current += angleDiffDeg(snap.headingDeg, smoothHdgRef.current) * posAlpha;
+        smoothLookYawRef.current += (targetLookYawRef.current - smoothLookYawRef.current) * lookAlpha;
+        smoothLookPitchRef.current += (targetLookPitchRef.current - smoothLookPitchRef.current) * lookAlpha;
       }
 
       const canvas = fxCanvasRef.current;
@@ -146,6 +204,8 @@ export function Windscreen3D({
           lookDownDeg,
           fovYDeg: 74,
           aspect: w / h,
+          lookYawDeg: smoothLookYawRef.current,
+          lookPitchDeg: smoothLookPitchRef.current,
         });
 
         // 1. Render unified WebGL sky + infinite prairie + Esri z=12/z=14 satellite tiles
@@ -163,7 +223,7 @@ export function Windscreen3D({
           }
         }
 
-        // 2. Render 2D FX Overlay locked to the EXACT same 3D CameraBasis
+        // 2. Render 2D FX Overlay locked to the EXACT same 3D CameraBasis (ZERO blue HUD track lines!)
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -171,7 +231,7 @@ export function Windscreen3D({
 
           // Automatic 2D procedural prairie fallback if WebGL is unavailable
           if (webglFailed || !renderer) {
-            const hPt = bearingDistToLocalXZ(smoothHdgRef.current, 100000);
+            const hPt = bearingDistToLocalXZ(smoothHdgRef.current + smoothLookYawRef.current, 100000);
             const projH = projectWorldPoint(basis, hPt.x, 0, hPt.z);
             const horizonY = projH ? ndcToScreen(projH.ndcX, projH.ndcY, w, h).y : h * 0.36;
 
@@ -191,130 +251,364 @@ export function Windscreen3D({
           }
 
           const leg = snap.route.legs[snap.legNumber - 1];
+          const leg1 = snap.route.legs[0];
 
-          // Subtle 3D-projected cyan TAD departure line during first 2.8 NM
-          if (snap.legDistanceNm < 2.8 && snap.focusZone === 'outside') {
-            const nearXZ = bearingDistToLocalXZ(snap.plannedTrackDeg, 450);
-            const farXZ = bearingDistToLocalXZ(snap.plannedTrackDeg, 5200);
-            const pNear = projectWorldPoint(basis, nearXZ.x, 0, nearXZ.z);
-            const pFar = projectWorldPoint(basis, farXZ.x, 0, farXZ.z);
-            if (pNear && pFar) {
-              const sNear = ndcToScreen(pNear.ndcX, pNear.ndcY, w, h);
-              const sFar = ndcToScreen(pFar.ndcX, pFar.ndcY, w, h);
-              ctx.save();
-              ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
-              ctx.lineWidth = 2.2;
-              ctx.setLineDash([8, 8]);
-              ctx.beginPath();
-              ctx.moveTo(sNear.x, sNear.y);
-              ctx.lineTo(sFar.x, sFar.y);
+          // Helper: project a 3D world polygon on the ground/sky plane
+          const drawWorldPoly = (
+            pts: Array<[number, number, number]>,
+            fill?: string,
+            stroke?: string,
+            lineWidth = 1.5,
+          ) => {
+            const screenPts: Array<{ x: number; y: number }> = [];
+            for (const [x, y, z] of pts) {
+              const p = projectWorldPoint(basis, x, y, z);
+              if (!p) return false;
+              screenPts.push(ndcToScreen(p.ndcX, p.ndcY, w, h));
+            }
+            if (screenPts.length < 2) return false;
+            ctx.beginPath();
+            ctx.moveTo(screenPts[0].x, screenPts[0].y);
+            for (let i = 1; i < screenPts.length; i++) {
+              ctx.lineTo(screenPts[i].x, screenPts[i].y);
+            }
+            if (pts.length >= 3) ctx.closePath();
+            if (fill) {
+              ctx.fillStyle = fill;
+              ctx.fill();
+            }
+            if (stroke) {
+              ctx.strokeStyle = stroke;
+              ctx.lineWidth = lineWidth;
               ctx.stroke();
-              ctx.setLineDash([]);
+            }
+            return true;
+          };
 
-              ctx.fillStyle = 'rgba(11, 14, 17, 0.78)';
-              ctx.fillRect(sFar.x - 102, sFar.y - 18, 204, 16);
-              ctx.fillStyle = '#38BDF8';
-              ctx.font = '600 9.5px "JetBrains Mono", monospace';
-              ctx.textAlign = 'center';
-              ctx.fillText(`TAD: ${leg.tadFeature.name.toUpperCase()}`, sFar.x, sFar.y - 7);
+          // Helper: render a realistic prairie grain elevator + twin silos
+          const drawGrainElevator = (cx: number, cz: number, elevH = 28, paintMain = '#b9312a') => {
+            const pBase = projectWorldPoint(basis, cx, 0, cz);
+            const pTop = projectWorldPoint(basis, cx, elevH, cz);
+            if (!pBase || !pTop || pBase.depthM > 6500) return;
+            const sb = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
+            const sTop = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
+            const pxH = Math.max(4, Math.hypot(sb.x - sTop.x, sb.y - sTop.y));
+            const halfW = Math.max(2.5, pxH * 0.28);
+
+            // Tall timber/metal crib tower (red-brown prairie elevator with white fascia cap)
+            ctx.save();
+            ctx.fillStyle = 'rgba(0,0,0,0.22)';
+            ctx.fillRect(sb.x - halfW * 1.1, sb.y - 2, halfW * 2.5, 4);
+
+            ctx.fillStyle = paintMain;
+            ctx.strokeStyle = '#331c18';
+            ctx.lineWidth = 1;
+            ctx.fillRect(sb.x - halfW, sTop.y + pxH * 0.16, halfW * 2, pxH * 0.84);
+            ctx.strokeRect(sb.x - halfW, sTop.y + pxH * 0.16, halfW * 2, pxH * 0.84);
+
+            // White headhouse cap + pitched roof
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(sb.x - halfW * 0.72, sTop.y, halfW * 1.44, pxH * 0.22);
+            ctx.fillStyle = '#475569';
+            ctx.beginPath();
+            ctx.moveTo(sb.x - halfW * 0.82, sTop.y + 1);
+            ctx.lineTo(sb.x, sTop.y - Math.max(2, pxH * 0.1));
+            ctx.lineTo(sb.x + halfW * 0.82, sTop.y + 1);
+            ctx.closePath();
+            ctx.fill();
+
+            // Twin silver cylindrical grain silos beside elevator
+            const siloW = Math.max(2, halfW * 0.65);
+            const siloH = pxH * 0.62;
+            for (const ox of [halfW * 1.45, halfW * 2.25]) {
+              ctx.fillStyle = '#cbd5e1';
+              ctx.strokeStyle = '#64748b';
+              ctx.fillRect(sb.x + ox, sb.y - siloH, siloW, siloH);
+              ctx.strokeRect(sb.x + ox, sb.y - siloH, siloW, siloH);
+              ctx.fillStyle = '#e2e8f0';
+              ctx.beginPath();
+              ctx.arc(sb.x + ox + siloW / 2, sb.y - siloH, siloW / 2, Math.PI, 0);
+              ctx.fill();
+            }
+            ctx.restore();
+          };
+
+          // ── Realistic 3D Visual Hack Point (IP) — Perpendicular Crossroads + Concrete Bridge + Grain Elevator ──
+          if (snap.legNumber === 1 && snap.legDistanceNm < 1.6) {
+            const ipLocal = geoToLocalXZ(leg1.startPoint, smoothLatRef.current, smoothLngRef.current);
+            const perpRad = (leg1.plannedTrackDeg + 90) * DEG2RAD;
+            const fwdRad = leg1.plannedTrackDeg * DEG2RAD;
+            const pxDir = Math.sin(perpRad);
+            const pzDir = -Math.cos(perpRad);
+            const fxDir = Math.sin(fwdRad);
+            const fzDir = -Math.cos(fwdRad);
+
+            // Wide perpendicular asphalt highway crossing (±1200 m across track)
+            const halfLen = 1200;
+            const halfRoadW = 16;
+            drawWorldPoly(
+              [
+                [ipLocal.x - pxDir * halfLen - fxDir * halfRoadW, 0.3, ipLocal.z - pzDir * halfLen - fzDir * halfRoadW],
+                [ipLocal.x + pxDir * halfLen - fxDir * halfRoadW, 0.3, ipLocal.z + pzDir * halfLen - fzDir * halfRoadW],
+                [ipLocal.x + pxDir * halfLen + fxDir * halfRoadW, 0.3, ipLocal.z + pzDir * halfLen + fzDir * halfRoadW],
+                [ipLocal.x - pxDir * halfLen + fxDir * halfRoadW, 0.3, ipLocal.z - pzDir * halfLen + fzDir * halfRoadW],
+              ],
+              '#3b4048',
+              '#e2e8f0',
+              1.0,
+            );
+
+            // High-contrast dashed white highway centerline segments
+            for (let m = -1080; m <= 1040; m += 95) {
+              drawWorldPoly(
+                [
+                  [ipLocal.x + pxDir * m, 0.6, ipLocal.z + pzDir * m],
+                  [ipLocal.x + pxDir * (m + 44), 0.6, ipLocal.z + pzDir * (m + 44)],
+                ],
+                undefined,
+                'rgba(248, 250, 252, 0.92)',
+                1.6,
+              );
+            }
+
+            // Concrete bridge/overpass deck right across the IP centerline
+            drawWorldPoly(
+              [
+                [ipLocal.x - pxDir * 36 - fxDir * 24, 1.8, ipLocal.z - pzDir * 36 - fzDir * 24],
+                [ipLocal.x + pxDir * 36 - fxDir * 24, 1.8, ipLocal.z + pzDir * 36 - fzDir * 24],
+                [ipLocal.x + pxDir * 36 + fxDir * 24, 1.8, ipLocal.z + pzDir * 36 + fzDir * 24],
+                [ipLocal.x - pxDir * 36 + fxDir * 24, 1.8, ipLocal.z - pzDir * 36 + fzDir * 24],
+              ],
+              '#e2ddd2',
+              '#57534e',
+              1.2,
+            );
+
+            // Tall red-and-white Saskatchewan prairie grain elevator (640 m right, cleanly visible outside panel at T-8!)
+            drawGrainElevator(ipLocal.x + pxDir * 640, ipLocal.z + pzDir * 640, 48, '#b9312a');
+
+            // High-contrast white farmstead + red barn flanking left of IP (640 m left, cleanly visible outside panel at T-8!)
+            const fx = ipLocal.x - pxDir * 640;
+            const fz = ipLocal.z - pzDir * 640;
+            const pFarm = projectWorldPoint(basis, fx, 0, fz);
+            const pFarmTop = projectWorldPoint(basis, fx, 26, fz);
+            if (pFarm && pFarmTop && pFarm.depthM < 6000) {
+              const sb = ndcToScreen(pFarm.ndcX, pFarm.ndcY, w, h);
+              const st = ndcToScreen(pFarmTop.ndcX, pFarmTop.ndcY, w, h);
+              const fh = Math.max(5, sb.y - st.y);
+              // Red barn
+              ctx.fillStyle = '#a8322a';
+              ctx.strokeStyle = '#331c18';
+              ctx.lineWidth = 1;
+              ctx.fillRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
+              ctx.strokeRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
+              // White roof peak
+              ctx.fillStyle = '#f8fafc';
+              ctx.beginPath();
+              ctx.moveTo(sb.x - fh * 1.25, st.y + fh * 0.28);
+              ctx.lineTo(sb.x, st.y);
+              ctx.lineTo(sb.x + fh * 1.25, st.y + fh * 0.28);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              // Adjacent white farmhouse
+              ctx.fillStyle = '#f1f5f9';
+              ctx.fillRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
+              ctx.strokeRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
+            }
+          }
+
+          // ── Realistic GS Checkpoint Concrete Crossing & TP Water Tower / Grain Terminal ──
+          if (snap.legDistanceNm > 3.2 && snap.legDistanceNm < 8.0) {
+            const gsLocal = geoToLocalXZ(leg.gsPoint, smoothLatRef.current, smoothLngRef.current);
+            const perpRad = (leg.plannedTrackDeg + 90) * DEG2RAD;
+            const pxDir = Math.sin(perpRad);
+            const pzDir = -Math.cos(perpRad);
+            drawWorldPoly(
+              [
+                [gsLocal.x - pxDir * 420, 0.4, gsLocal.z - pzDir * 420],
+                [gsLocal.x + pxDir * 420, 0.4, gsLocal.z + pzDir * 420],
+              ],
+              undefined,
+              '#9ca3af',
+              3.0,
+            );
+            drawGrainElevator(gsLocal.x - pxDir * 85, gsLocal.z - pzDir * 85, 22, '#64748b');
+          }
+
+          if (snap.legDistanceNm > 8.0) {
+            const tpLocal = geoToLocalXZ(leg.endPoint, smoothLatRef.current, smoothLngRef.current);
+            // Tall white municipal water tower / elevator at TP1/TP2
+            const pBase = projectWorldPoint(basis, tpLocal.x, 0, tpLocal.z);
+            const pTop = projectWorldPoint(basis, tpLocal.x, 34, tpLocal.z);
+            if (pBase && pTop && pBase.depthM < 8500) {
+              const sb = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
+              const st = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
+              const pxH = Math.max(5, sb.y - st.y);
+              ctx.save();
+              ctx.strokeStyle = '#64748b';
+              ctx.lineWidth = Math.max(1, pxH * 0.05);
+              ctx.beginPath();
+              ctx.moveTo(sb.x - pxH * 0.14, sb.y);
+              ctx.lineTo(st.x - pxH * 0.08, st.y + pxH * 0.28);
+              ctx.moveTo(sb.x + pxH * 0.14, sb.y);
+              ctx.lineTo(st.x + pxH * 0.08, st.y + pxH * 0.28);
+              ctx.stroke();
+              ctx.fillStyle = '#f8fafc';
+              ctx.strokeStyle = '#475569';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.ellipse(st.x, st.y + pxH * 0.18, Math.max(3, pxH * 0.22), Math.max(2.5, pxH * 0.16), 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
               ctx.restore();
             }
           }
 
-          // Clickable 3D-projected Lookout Hazards (Towers, Crossing Traffic, Bird Flocks)
+          // ── Realistic 3D Hazards across Primary / Secondary / Tertiary Free-Look Zones ──
           const nextHitboxes: HazardHitbox[] = [];
-          const blinkOn = Math.floor(performance.now() / 220) % 2 === 0;
-          const rightRad = (smoothHdgRef.current + 90) * DEG2RAD;
-          const fwdRad = smoothHdgRef.current * DEG2RAD;
+          const blinkOn = Math.floor(performance.now() / 260) % 2 === 0;
+          let foundInFov: WindscreenHazard | null = null;
 
           for (const hz of snap.activeHazards as WindscreenHazard[]) {
             if (hz.missed) continue;
             const totalDur = Math.max(1, hz.passAt - hz.spawnedAt);
             const progress = clamp((snap.legSimTime - hz.spawnedAt) / totalDur, 0, 1);
-            const distM = (3.4 * (1 - progress) + 0.38) * 1852;
-            const latOffsetM = hz.xOffset * distM * 0.42;
+            const distM = (4.2 * (1 - progress) + 0.25) * 1852;
+            const hazardBearingDeg = (leg.plannedTrackDeg + hz.bearingOffsetDeg + 360) % 360;
+            const { x: wx, z: wz } = bearingDistToLocalXZ(hazardBearingDeg, distM);
+            const topAltM = hz.heightFt * 0.3048;
 
-            const wx = Math.sin(fwdRad) * distM + Math.sin(rightRad) * latOffsetM;
-            const wz = -Math.cos(fwdRad) * distM - Math.cos(rightRad) * latOffsetM;
             const pBase = projectWorldPoint(basis, wx, 0, wz);
-            if (!pBase) continue;
+            const pTop = projectWorldPoint(basis, wx, topAltM, wz);
+            if (!pBase || !pTop) continue;
 
             const sBase = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
-            const size = 14 + progress * 24;
-            const topAltM = hz.kind === 'tower' ? 110 : 145;
-            const pTop = projectWorldPoint(basis, wx, topAltM, wz);
-            const sTop = pTop ? ndcToScreen(pTop.ndcX, pTop.ndcY, w, h) : { x: sBase.x, y: sBase.y - size * 1.6 };
+            const sTop = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
+            const inFov =
+              Math.abs(pTop.ndcX) < 0.92 && Math.abs(pTop.ndcY) < 0.92 &&
+              pTop.depthM > 40;
 
             if (hz.kind === 'tower') {
-              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#EF4444';
-              ctx.lineWidth = 2.6;
+              // Authentic red-and-white striped 3D guyed lattice tower with 3 steel guy wires
+              const numSegs = 6;
+              const pxH = Math.max(14, Math.hypot(sBase.x - sTop.x, sBase.y - sTop.y));
+              const towerW = clamp(pxH * 0.055, 2.2, 6.5);
+
+              // Base concrete shack
+              ctx.fillStyle = '#d6d3d1';
+              ctx.fillRect(sBase.x - towerW * 1.4, sBase.y - towerW * 0.9, towerW * 2.8, towerW * 0.9);
+
+              // 3 ground-anchored diagonal steel guy wires from 75% height to ±140 m radius
+              const guyAttachX = sBase.x + (sTop.x - sBase.x) * 0.78;
+              const guyAttachY = sBase.y + (sTop.y - sBase.y) * 0.78;
+              ctx.strokeStyle = 'rgba(71, 85, 105, 0.55)';
+              ctx.lineWidth = 0.9;
+              for (const angDeg of [0, 120, 240]) {
+                const ar = (angDeg + hz.bearingOffsetDeg) * DEG2RAD;
+                const pAnchor = projectWorldPoint(basis, wx + Math.sin(ar) * 140, 0, wz - Math.cos(ar) * 140);
+                if (pAnchor) {
+                  const sAnchor = ndcToScreen(pAnchor.ndcX, pAnchor.ndcY, w, h);
+                  ctx.beginPath();
+                  ctx.moveTo(guyAttachX, guyAttachY);
+                  ctx.lineTo(sAnchor.x, sAnchor.y);
+                  ctx.stroke();
+                }
+              }
+
+              // Alternating red & white lattice tower sections
+              for (let i = 0; i < numSegs; i++) {
+                const t0 = i / numSegs;
+                const t1 = (i + 1) / numSegs;
+                const x0 = sBase.x + (sTop.x - sBase.x) * t0;
+                const y0 = sBase.y + (sTop.y - sBase.y) * t0;
+                const x1 = sBase.x + (sTop.x - sBase.x) * t1;
+                const y1 = sBase.y + (sTop.y - sBase.y) * t1;
+                ctx.strokeStyle = hz.acknowledged
+                  ? '#10B981'
+                  : i % 2 === 0
+                    ? '#dc2626'
+                    : '#f8fafc';
+                ctx.lineWidth = towerW * (1 - t0 * 0.35);
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+              }
+
+              // Thin dark steel lattice outline
+              ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+              ctx.lineWidth = 0.8;
               ctx.beginPath();
               ctx.moveTo(sBase.x, sBase.y);
               ctx.lineTo(sTop.x, sTop.y);
               ctx.stroke();
-              const midX = (sBase.x + sTop.x) / 2;
-              const midY = (sBase.y + sTop.y) / 2;
-              ctx.beginPath();
-              ctx.moveTo(midX - size * 0.35, midY);
-              ctx.lineTo(midX + size * 0.35, midY);
-              ctx.stroke();
+
+              // Pulsing aviation obstruction strobe at top
               if (hz.acknowledged || blinkOn) {
-                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#EF4444';
+                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ef4444';
                 ctx.beginPath();
-                ctx.arc(sTop.x, sTop.y, hz.acknowledged ? 4 : 6.5, 0, Math.PI * 2);
+                ctx.arc(sTop.x, sTop.y, hz.acknowledged ? 3 : clamp(pxH * 0.045, 2.5, 5.5), 0, Math.PI * 2);
                 ctx.fill();
               }
             } else if (hz.kind === 'traffic') {
-              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#F59E0B';
-              ctx.lineWidth = 2.6;
+              // Realistic crossing aircraft silhouette with nav/strobe light
+              const span = clamp(10 + progress * 22, 10, 32);
+              ctx.save();
+              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#1e293b';
+              ctx.lineWidth = clamp(span * 0.14, 1.8, 3.6);
+              ctx.lineCap = 'round';
               ctx.beginPath();
-              ctx.moveTo(sTop.x - size * 0.78, sTop.y);
-              ctx.lineTo(sTop.x + size * 0.78, sTop.y);
-              ctx.moveTo(sTop.x, sTop.y - size * 0.35);
-              ctx.lineTo(sTop.x, sTop.y + size * 0.3);
+              ctx.moveTo(sTop.x - span * 0.65, sTop.y);
+              ctx.lineTo(sTop.x + span * 0.65, sTop.y);
+              ctx.moveTo(sTop.x, sTop.y - span * 0.28);
+              ctx.lineTo(sTop.x, sTop.y + span * 0.18);
               ctx.stroke();
+              if (hz.acknowledged || blinkOn) {
+                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ffffff';
+                ctx.beginPath();
+                ctx.arc(sTop.x - span * 0.6, sTop.y, 2.4, 0, Math.PI * 2);
+                ctx.arc(sTop.x + span * 0.6, sTop.y, 2.4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
             } else {
-              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#F59E0B';
-              ctx.lineWidth = 2.2;
-              for (const ox of [-14, 0, 12, -7, 7]) {
+              // Natural dark waterfowl flock V-formation
+              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#1f2937';
+              ctx.lineWidth = 1.9;
+              for (const ox of [-14, -6, 0, 7, 15]) {
                 const oy = Math.abs(ox) * 0.35;
                 ctx.beginPath();
-                ctx.moveTo(sTop.x + ox - 5, sTop.y + oy - 2);
-                ctx.lineTo(sTop.x + ox, sTop.y + oy + 2);
-                ctx.lineTo(sTop.x + ox + 5, sTop.y + oy - 2);
+                ctx.moveTo(sTop.x + ox - 4, sTop.y + oy - 1.5);
+                ctx.lineTo(sTop.x + ox, sTop.y + oy + 1.5);
+                ctx.lineTo(sTop.x + ox + 4, sTop.y + oy - 1.5);
                 ctx.stroke();
               }
             }
 
-            if (!hz.acknowledged) {
+            if (!hz.acknowledged && inFov) {
               const cx = hz.kind === 'tower' ? (sBase.x + sTop.x) / 2 : sTop.x;
               const cy = hz.kind === 'tower' ? (sBase.y + sTop.y) / 2 : sTop.y;
-              ctx.strokeStyle = hz.kind === 'tower' ? '#EF4444' : '#F59E0B';
-              ctx.lineWidth = 1.6;
-              ctx.beginPath();
-              ctx.arc(cx, cy, size * 0.95, 0, Math.PI * 2);
-              ctx.stroke();
-
-              ctx.fillStyle = 'rgba(11,14,17,0.88)';
-              ctx.fillRect(cx - 70, cy + size * 0.95 + 3, 140, 16);
-              ctx.fillStyle = hz.kind === 'tower' ? '#FCA5A5' : '#FCD34D';
-              ctx.font = '700 9.5px "JetBrains Mono", monospace';
-              ctx.textAlign = 'center';
-              ctx.fillText(`SPOT: ${hz.label}`, cx, cy + size * 0.95 + 14);
-
               nextHitboxes.push({
                 id: hz.id,
                 x: cx,
                 y: cy,
-                r: Math.max(40, size * 1.4),
+                r: Math.max(38, 22 + progress * 22),
               });
+              if (!foundInFov) foundInFov = hz;
             }
           }
           hitboxesRef.current = nextHitboxes;
 
+          const nextId = foundInFov ? foundInFov.id : null;
+          if (nextId !== inFovIdRef.current) {
+            inFovIdRef.current = nextId;
+            setInFovHazard(foundInFov);
+          }
+
           // Visual Denial Overlays (Sun Glare / Weather Haze — ONLY when chaos denial event is active!)
           if (snap.visualDenial?.active && !snap.visualDenial.resolvedByFallback) {
-            const hPt = bearingDistToLocalXZ(smoothHdgRef.current, 100000);
+            const hPt = bearingDistToLocalXZ(smoothHdgRef.current + smoothLookYawRef.current, 100000);
             const projH = projectWorldPoint(basis, hPt.x, 0, hPt.z);
             const hy = projH ? clamp(ndcToScreen(projH.ndcX, projH.ndcY, w, h).y, 0, h) : h * 0.36;
 
@@ -352,8 +646,55 @@ export function Windscreen3D({
     snapshot.visualDenial?.active && !snapshot.visualDenial.resolvedByFallback
       ? snapshot.visualDenial
       : null;
+  const isLookPanned = Math.abs(lookYawDeg) > 8 || Math.abs(lookPitchDeg) > 8;
+  const sectorLabel = getScanSectorLabel(lookYawDeg, lookPitchDeg);
 
-  const handleClickWindscreen = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only initiate drag/tap on windscreen background (buttons stopPropagation)
+    pointerStateRef.current = {
+      active: true,
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      moved: false,
+    };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ps = pointerStateRef.current;
+    if (!ps.active || ps.id !== e.pointerId) return;
+    const totalDist = Math.hypot(e.clientX - ps.startX, e.clientY - ps.startY);
+    if (!ps.moved && totalDist > 6) {
+      ps.moved = true;
+      setDraggingLook(true);
+    }
+    if (ps.moved) {
+      const dx = e.clientX - ps.lastX;
+      const dy = e.clientY - ps.lastY;
+      ps.lastX = e.clientX;
+      ps.lastY = e.clientY;
+      onFreeLookDelta(-dx * 0.28, dy * 0.24);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ps = pointerStateRef.current;
+    if (!ps.active || ps.id !== e.pointerId) return;
+    const wasDrag = ps.moved;
+    ps.active = false;
+    ps.moved = false;
+    setDraggingLook(false);
+
+    if (wasDrag) return;
+
+    // Plain click/tap (no drag): return outside if heads-down, else check visible hazard hitboxes
     if (headsDown) {
       onReturnOutside();
       return;
@@ -368,32 +709,49 @@ export function Windscreen3D({
         return;
       }
     }
-    const firstActive = snapshot.activeHazards.find((h) => !h.acknowledged && !h.missed);
-    if (firstActive) {
-      onAcknowledgeHazard(firstActive.id);
-    }
   };
 
   return (
     <section
       id="windscreen-3d"
       aria-label="CT-156 Harvard II Forward Windscreen"
-      onClick={handleClickWindscreen}
-      className="absolute inset-0 w-full h-full overflow-hidden bg-[#cfe0e8] select-none cursor-crosshair"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => {
+        pointerStateRef.current.active = false;
+        pointerStateRef.current.moved = false;
+        setDraggingLook(false);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onRecenterLook();
+      }}
+      className={`absolute inset-0 w-full h-full overflow-hidden bg-[#cfe0e8] select-none touch-none ${
+        draggingLook ? 'cursor-grabbing' : 'cursor-grab'
+      }`}
     >
-      {/* Layer 1: Dedicated 6-DOF WebGL Sky + Esri Satellite Prairie Renderer (zero horizon glitches!) */}
-      <canvas
-        ref={glCanvasRef}
-        id="windscreen-gl"
-        className="absolute inset-0 w-full h-full"
-      />
+      {/* Dedicated Outside World Layer — genuinely blurred when looking inside cockpit or map! */}
+      <div
+        id="outside-world-layer"
+        className={`absolute inset-0 w-full h-full gaze-transition ${
+          headsDown ? 'outside-blurred' : 'gaze-sharp'
+        }`}
+      >
+        {/* Layer 1: Dedicated 6-DOF WebGL Sky + Esri Satellite Prairie Renderer (zero horizon glitches!) */}
+        <canvas
+          ref={glCanvasRef}
+          id="windscreen-gl"
+          className="absolute inset-0 w-full h-full"
+        />
 
-      {/* Layer 2: 3D-Projected 2D FX Overlay (TAD line, Lookout Hazards, active denial, 2D fallback) */}
-      <canvas
-        ref={fxCanvasRef}
-        id="windscreen-canvas"
-        className="absolute inset-0 w-full h-full pointer-events-none"
-      />
+        {/* Layer 2: 3D-Projected 2D FX Overlay (physical IP/GS/TP landmarks, 300' towers, active denial, 2D fallback) */}
+        <canvas
+          ref={fxCanvasRef}
+          id="windscreen-canvas"
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        />
+      </div>
 
       {/* Low Altitude / Instructor Warning (always visible in peripheral view) */}
       {criticalAlt && (
@@ -419,35 +777,55 @@ export function Windscreen3D({
         </div>
       )}
 
-      {/* Active Hazard Accessible Button */}
-      {snapshot.activeHazards
-        .filter((h) => !h.acknowledged && !h.missed)
-        .slice(0, 1)
-        .map((hz) => (
+      {/* Active Hazard Button — ONLY shown when the hazard is actually inside the current camera FOV */}
+      {!headsDown && inFovHazard && (
+        <button
+          id="btn-ack-hazard"
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAcknowledgeHazard(inFovHazard.id);
+          }}
+          className="absolute top-20 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-[#EF4444] text-white font-mono text-[11px] font-bold tracking-[0.05em] border border-[#FCA5A5] hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20"
+        >
+          <AlertTriangle className="w-3.5 h-3.5" />
+          SPOT: {inFovHazard.label}
+        </button>
+      )}
+
+      {/* Free-Look Scan Sector HUD Pill (ONLY visible when panned away from straight ahead) */}
+      {isLookPanned && (
+        <div
+          id="freelook-sector-pill"
+          className="absolute top-3 right-2.5 z-[23] flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0B0E11]/88 border border-[#38BDF8]/70 font-mono text-[10px] font-bold text-[#E0F2FE] shadow-lg"
+        >
+          <Compass className="w-3 h-3 text-[#38BDF8]" />
+          <span>{sectorLabel}</span>
           <button
-            key={hz.id}
-            id="btn-ack-hazard"
+            id="btn-recenter-look"
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              onAcknowledgeHazard(hz.id);
+              onRecenterLook();
             }}
-            className="absolute top-20 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-[#EF4444] text-white font-mono text-[11px] font-bold tracking-[0.05em] border border-[#FCA5A5] hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20"
+            className="ml-0.5 px-1.5 py-0.5 rounded bg-[#1E293B] hover:bg-[#334155] border border-[#475569] text-[9px] text-[#FDE68A] cursor-pointer"
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
-            SPOT: {hz.label}
+            [R] CENTER
           </button>
-        ))}
+        </div>
+      )}
 
       {/* 126.7 MHz Radio Transcript Banner (always readable when muted) */}
       {snapshot.radioBanner && (
         <div
           id="radio-transcript-banner"
-          className={`absolute top-3 left-2.5 max-w-[310px] sm:max-w-[380px] rounded px-2.5 py-1.5 border backdrop-blur-sm pointer-events-none z-20 ${
+          className={`absolute top-14 left-2.5 max-w-[310px] sm:max-w-[380px] rounded px-2.5 py-1.5 border backdrop-blur-sm pointer-events-none z-[22] ${
             snapshot.radioBanner.isFactor
               ? 'bg-[#2A1D09]/92 border-[#F59E0B] text-[#FDE68A]'
               : 'bg-[#121820]/90 border-[#3B4B5F] text-[#E2E8F0]'
-          } z-[22]`}
+          }`}
         >
           <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] font-bold tracking-[0.07em]">
             <span className="inline-flex items-center gap-1">
@@ -473,8 +851,8 @@ export function Windscreen3D({
         <div
           id="sim-alert-banner"
           className={`absolute ${
-            snapshot.radioBanner ? 'top-16' : 'top-3'
-          } left-1/2 -translate-x-1/2 max-w-[92%] sm:max-w-[56%] truncate px-3 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold border pointer-events-none z-[22] ${
+            snapshot.radioBanner ? 'top-28' : 'top-3'
+          } left-1/2 -translate-x-1/2 max-w-[92%] sm:max-w-[52%] truncate px-3 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold border pointer-events-none z-[22] ${
             snapshot.alertBanner.severity === 'critical'
               ? 'bg-[#3B1215]/92 border-[#EF4444] text-[#FCA5A5]'
               : snapshot.alertBanner.severity === 'caution'
@@ -492,7 +870,7 @@ export function Windscreen3D({
       {snapshot.inputMode === 'voice' && (snapshot.voiceListening || snapshot.lastVoiceTranscript) && (
         <div
           id="voice-transcript-pill"
-          className={`absolute top-3 right-2.5 px-2.5 py-1 rounded font-mono text-[10px] border flex items-center gap-1.5 pointer-events-none z-20 ${
+          className={`absolute ${isLookPanned ? 'top-12' : 'top-3'} right-2.5 px-2.5 py-1 rounded font-mono text-[10px] border flex items-center gap-1.5 pointer-events-none z-20 ${
             snapshot.voiceListening
               ? 'bg-[#0C2B22]/92 border-[#10B981] text-[#6EE7B7]'
               : 'bg-[#121820]/88 border-[#334155] text-[#94A3B8]'

@@ -10,7 +10,13 @@ function clamp(v: number, min: number, max: number): number {
  * bevelled silver-white rear-view mirrors, metallic rivets, angled grey sill rails,
  * and dark cockpit interior side walls.
  */
-export function CockpitCanopySurround() {
+export function CockpitCanopySurround({
+  lookYawDeg = 0,
+  lookPitchDeg = 0,
+}: {
+  lookYawDeg?: number;
+  lookPitchDeg?: number;
+}) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
@@ -93,6 +99,10 @@ export function CockpitCanopySurround() {
   const bracketW = Math.max(9, bowThickness * 0.36);
   const bracketH = Math.max(13, bowThickness * 0.52);
 
+  // Subtle synchronized canopy bow parallax during free-look so panning left/right clears the bow
+  const txPct = -lookYawDeg * 0.52;
+  const tyPct = lookPitchDeg * 0.42;
+
   return (
     <div
       ref={wrapRef}
@@ -101,7 +111,16 @@ export function CockpitCanopySurround() {
       className="pointer-events-none absolute inset-0 z-[15] overflow-hidden select-none"
     >
       {ready && (
-        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block w-full h-full">
+        <svg
+          width={w}
+          height={h}
+          viewBox={`0 0 ${w} ${h}`}
+          className="block w-full h-full will-change-transform"
+          style={{
+            transform: `translate3d(${txPct.toFixed(2)}%, ${tyPct.toFixed(2)}%, 0)`,
+            transition: 'transform 70ms linear',
+          }}
+        >
           <defs>
             <linearGradient id="canopy-tub-grad-l" x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="#101419" />

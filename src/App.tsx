@@ -9,6 +9,7 @@ import { PreFlightScreen } from './components/PreFlightScreen';
 import { TopBar } from './components/TopBar';
 import { VfrMapSheet } from './components/VfrMapSheet';
 import { Windscreen3D } from './components/Windscreen3D';
+import { WorkflowStrip } from './components/WorkflowStrip';
 import { getRouteById, pickRandomRoute } from './engine/routes';
 import { SimEngine } from './engine/SimEngine';
 import type {
@@ -31,8 +32,49 @@ export default function App() {
   const engine = useMemo(() => new SimEngine(), []);
   const [snap, setSnap] = useState<SimSnapshot>(() => engine.getSnapshot());
   const [selectedRouteId, setSelectedRouteId] = useState<string>('random');
+  const [lookYawDeg, setLookYawDeg] = useState(0);
+  const [lookPitchDeg, setLookPitchDeg] = useState(0);
+  const lookRef = useRef({ yaw: 0, pitch: 0 });
+  const lastScanAwardMsRef = useRef(0);
   const voiceRef = useRef<VoicePTTController | null>(null);
   const heldKeysRef = useRef<Set<string>>(new Set());
+
+  const handleRecenterLook = useCallback(() => {
+    lookRef.current = { yaw: 0, pitch: 0 };
+    setLookYawDeg(0);
+    setLookPitchDeg(0);
+    if (engine.getSnapshot().focusZone !== 'map') {
+      engine.setFocusZone('outside');
+    }
+  }, [engine]);
+
+  const handleFreeLookDelta = useCallback(
+    (dYaw: number, dPitch: number) => {
+      const nextYaw = Math.max(-85, Math.min(85, lookRef.current.yaw + dYaw));
+      const nextPitch = Math.max(-28, Math.min(20, lookRef.current.pitch + dPitch));
+      lookRef.current = { yaw: nextYaw, pitch: nextPitch };
+      setLookYawDeg(nextYaw);
+      setLookPitchDeg(nextPitch);
+
+      const curZone = engine.getSnapshot().focusZone;
+      if (curZone !== 'map') {
+        if (nextPitch <= -14 && Math.abs(nextYaw) < 28) {
+          if (curZone === 'outside') engine.setFocusZone('flight');
+        } else if (nextPitch > -10 || Math.abs(nextYaw) >= 28) {
+          if (curZone !== 'outside') engine.setFocusZone('outside');
+        }
+      }
+
+      if (Math.abs(nextYaw) >= 30) {
+        const now = Date.now();
+        if (now - lastScanAwardMsRef.current > 2000) {
+          lastScanAwardMsRef.current = now;
+          engine.registerLookoutScan();
+        }
+      }
+    },
+    [engine],
+  );
 
   const dispatchVoiceActions = useCallback(
     (transcript: string) => {
@@ -214,8 +256,10 @@ export default function App() {
         toggleZone('systems');
       } else if (key === 'm' || key === 'k') {
         toggleZone('map');
+      } else if (key === 'r') {
+        handleRecenterLook();
       } else if (key === 'escape') {
-        engine.setFocusZone('outside');
+        handleRecenterLook();
       } else if (key === '1') {
         engine.triggerHack();
       } else if (key === '2') {
@@ -267,10 +311,13 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [engine, snap.phase, snap.inputMode]);
+  }, [engine, snap.phase, snap.inputMode, handleRecenterLook]);
 
   const handleLaunch = (overrideDiff?: DifficultyMode) => {
     audioRef.current?.unlock();
+    lookRef.current = { yaw: 0, pitch: 0 };
+    setLookYawDeg(0);
+    setLookPitchDeg(0);
     const route = selectedRouteId === 'random' ? pickRandomRoute() : getRouteById(selectedRouteId);
     engine.startSortie({
       difficulty: overrideDiff ?? snap.difficulty,
@@ -281,6 +328,9 @@ export default function App() {
 
   const handleRetrySame = () => {
     audioRef.current?.unlock();
+    lookRef.current = { yaw: 0, pitch: 0 };
+    setLookYawDeg(0);
+    setLookPitchDeg(0);
     engine.startSortie({
       difficulty: snap.difficulty,
       timeCompression: snap.timeCompression,
@@ -290,6 +340,9 @@ export default function App() {
 
   const handleEscalate = (nextDiff: DifficultyMode) => {
     audioRef.current?.unlock();
+    lookRef.current = { yaw: 0, pitch: 0 };
+    setLookYawDeg(0);
+    setLookPitchDeg(0);
     engine.startSortie({
       difficulty: nextDiff,
       timeCompression: snap.timeCompression,
@@ -373,26 +426,49 @@ export default function App() {
 
       {/* Full-viewport CT-156 Harvard II Cockpit Stage */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
-        {/* Layer 1: Full-viewport 6-DOF WebGL Satellite 3D Windscreen */}
+        {/* Layer 1: Full-viewport 6-DOF WebGL Satellite 3D Windscreen with free-look & outside blur */}
         <Windscreen3D
           engine={engine}
           snapshot={snap}
+          lookYawDeg={lookYawDeg}
+          lookPitchDeg={lookPitchDeg}
+          onFreeLookDelta={handleFreeLookDelta}
+          onRecenterLook={handleRecenterLook}
           onAcknowledgeHazard={(id) => engine.acknowledgeHazard(id)}
           onReturnOutside={() => engine.setFocusZone('outside')}
         />
 
         {/* Layer 1b: Full-Surround Circular Grey CT-156 Canopy Bow, Mirrors & Side Tub Walls */}
-        <CockpitCanopySurround />
+        <CockpitCanopySurround lookYawDeg={lookYawDeg} lookPitchDeg={lookPitchDeg} />
 
         {/* Layer 2: Centered Tapered Harvard II Instrument Panel (flanked by open prairie on md+) */}
         <HarvardPanel
           snapshot={snap}
+          lookYawDeg={lookYawDeg}
+          lookPitchDeg={lookPitchDeg}
           onFocusZone={(zone) => engine.setFocusZone(zone)}
           onTriggerHack={() => engine.triggerHack()}
           onTriggerHaa={() => engine.triggerHaaCheck()}
           onCompleteGs={(mode) => engine.completeGsCheck(mode)}
           onCheckGauge={(k) => engine.checkSystemsGauge(k)}
           onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
+          onRespondRadio={(action) => engine.respondRadio(action)}
+        />
+
+        {/* Minimal Single-Pill Sequential Workflow Guide (Gates 1 → 8) */}
+        <WorkflowStrip
+          snapshot={snap}
+          onTriggerHack={() => engine.triggerHack()}
+          onTriggerHaa={() => engine.triggerHaaCheck()}
+          onAdvanceFiveT={() => engine.advanceFiveT()}
+          onCompleteGs={(mode) => engine.completeGsCheck(mode)}
+          onCompleteOpsCompress={() => engine.completeOpsCheck('compressFuel')}
+          onOpenSystems={() => engine.setFocusZone('systems')}
+          onOpenMap={() => engine.setFocusZone('map')}
+          onAdvanceTp={(fallback) =>
+            engine.advanceTpBrief(fallback ? 'fallbackBigMed' : undefined)
+          }
+          onAdvanceNextLeg={() => engine.advanceNextLegPrep()}
           onRespondRadio={(action) => engine.respondRadio(action)}
         />
 

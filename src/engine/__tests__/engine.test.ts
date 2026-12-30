@@ -51,20 +51,26 @@ describe('Geodetic CYMJ routes & projection math', () => {
     expect(formatSmmTime(360)).toBe('06+00');
 
     const route = getRouteById('buffalo-pound');
-    const db1 = buildLegDogBox(route.legs[0], 0, 0);
-    const db2 = buildLegDogBox(route.legs[1], 1, route.legs[0].durationSec);
+    const db1 = buildLegDogBox(route.legs[0], 0, 0, route.initialFuelLb);
+    const db2 = buildLegDogBox(route.legs[1], 1, route.legs[0].durationSec, route.initialFuelLb);
 
     expect(db1.legNumber).toBe(1);
     expect(db1.trackDeg).toBe(48);
     expect(db1.headingDeg).toBe(48);
     expect(db1.speedKts).toBe(240);
     expect(db1.plannedTpCumSec).toBe(180);
-    expect(db1.fuelRemainingLb).toBe(1760);
+    expect(db1.fuelRemainingLb).toBe(720);
 
     expect(db2.legNumber).toBe(2);
     expect(db2.trackDeg).toBe(156);
     expect(db2.plannedTpCumSec).toBe(360);
-    expect(db2.fuelRemainingLb).toBe(1680);
+    expect(db2.fuelRemainingLb).toBe(690);
+
+    const rouleau = getRouteById('rouleau-creek');
+    const rdb1 = buildLegDogBox(rouleau.legs[0], 0, 0, rouleau.initialFuelLb);
+    const rdb2 = buildLegDogBox(rouleau.legs[1], 1, rouleau.legs[0].durationSec, rouleau.initialFuelLb);
+    expect(rdb1.fuelRemainingLb).toBe(360);
+    expect(rdb2.fuelRemainingLb).toBe(330);
 
     // Verify dog box anchor sits left of track (~2.1 NM L, ~3.6 NM along)
     const p1 = projectOnLeg(db1.anchorPoint, route.legs[0].startPoint, route.legs[0].endPoint, route.legs[0].plannedTrackDeg);
@@ -178,6 +184,40 @@ describe('SimEngine gaze focus, stick physics & penalties', () => {
     expect(snap.kneeboardLockedRemainingSec).toBe(0);
     expect(Math.abs(angleDiffDeg(snap.headingDeg, route.legs[1].plannedTrackDeg))).toBeLessThan(8);
   });
+
+  it('starts 10s prior to IP, crosses IP at ~10s, burns 10 lb/min fuel, and auto-completes Full Ops Check at 4/4 gauges', () => {
+    const engine = new SimEngine();
+    const route = getRouteById('buffalo-pound');
+    engine.startSortie({ difficulty: 'crawl', route, seed: 22 });
+    engine.stopLoop();
+
+    const s0 = engine.getSnapshot();
+    expect(s0.legSimTime).toBeCloseTo(-10, 1);
+    expect(s0.legDistanceNm).toBeCloseTo(-0.667, 2);
+    expect(s0.ipCrossed).toBe(false);
+    expect(s0.systems.fuel.value).toBe(750);
+
+    // Hack right inside -4s window over IP snaps stopwatch to 00:00
+    stepSeconds(engine, 7);
+    expect(engine.getSnapshot().preIpRemainingSec).toBeCloseTo(3, 1);
+    engine.triggerHack();
+    expect(engine.getSnapshot().gates.hack.onTime).toBe(true);
+    expect(engine.getSnapshot().ipCrossed).toBe(true);
+    expect(engine.getSnapshot().legSimTime).toBeCloseTo(0, 1);
+
+    // Verify authentic 10 lb/min burn over 60 seconds
+    const beforeFuel = engine.getSnapshot().systems.fuel.value;
+    stepSeconds(engine, 60);
+    expect(beforeFuel - engine.getSnapshot().systems.fuel.value).toBeCloseTo(10, 0);
+
+    // Checking all 4 gauges auto-completes Full Ops Check
+    engine.checkSystemsGauge('fuel');
+    engine.checkSystemsGauge('hydraulics');
+    engine.checkSystemsGauge('engineTemp');
+    expect(engine.getSnapshot().gates.opsCheck.status).not.toBe('done');
+    engine.checkSystemsGauge('oilPressure');
+    expect(engine.getSnapshot().gates.opsCheck.status).toBe('done');
+  });
 });
 
 describe('Chaos Engine & ScoringEngine triage rules', () => {
@@ -186,7 +226,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     engine.startSortie({ difficulty: 'run', route: getRouteById('buffalo-pound'), seed: 1 });
     engine.stopLoop();
 
-    stepSeconds(engine, 44);
+    stepSeconds(engine, 54); // 10s pre-IP + 44s post-IP
     engine.adjustThrottle(240 - engine.getSnapshot().iasKts);
     const snap = engine.getSnapshot();
     expect(snap.windHeadwindKts).toBe(-22);
@@ -200,6 +240,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     const smart = new SimEngine();
     smart.startSortie({ difficulty: 'run', route, seed: 7 });
     smart.stopLoop();
+    stepSeconds(smart, 10); // cross IP
     smart.triggerHack();
     smart.triggerHaaCheck();
     smart.completeFiveTAll();
@@ -219,6 +260,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     const late = new SimEngine();
     late.startSortie({ difficulty: 'run', route, seed: 7 });
     late.stopLoop();
+    stepSeconds(late, 10); // cross IP
     late.triggerHack();
     late.triggerHaaCheck();
     late.completeFiveTAll();
@@ -246,7 +288,7 @@ describe('Chaos Engine & ScoringEngine triage rules', () => {
     engine.startSortie({ difficulty: 'run', route: getRouteById('buffalo-pound'), seed: 9 });
     engine.stopLoop();
 
-    stepSeconds(engine, 153);
+    stepSeconds(engine, 163); // 10s pre-IP + 153s post-IP
     expect(engine.getSnapshot().activeRadio?.isFactor).toBe(false);
 
     engine.adjustAltitude(390 - engine.getSnapshot().altitudeFt);
@@ -286,7 +328,7 @@ describe('Voice PTT & Visual / MSL altitude cues', () => {
     expect(engine.getSnapshot().mslAltitudeFt).toBeCloseTo(mslBefore + 25, 1);
     expect(engine.getSnapshot().altitudeFt).toBeCloseTo(525, 1);
 
-    stepSeconds(engine, 45);
+    stepSeconds(engine, 55); // cross IP and fly into undulating terrain
     const laterSnap = engine.getSnapshot();
     expect(Math.abs(laterSnap.terrainElevationFt - startSnap.terrainElevationFt)).toBeGreaterThan(5);
     expect(laterSnap.altitudeFt).toBeCloseTo(laterSnap.mslAltitudeFt - laterSnap.terrainElevationFt, 1);
@@ -355,5 +397,37 @@ describe('PrairieRenderer3D 6-DOF camera projection', () => {
     expect(m.nx).toBeLessThan(0.21);
     expect(m.ny).toBeGreaterThan(0.33);
     expect(m.ny).toBeLessThan(0.34);
+  });
+
+  it('rotates free-look camera yaw and pitch into Tertiary Left and cockpit look-down sectors', () => {
+    const terL = buildCameraBasis({
+      headingDeg: 0,
+      pitchDeg: 0,
+      bankDeg: 0,
+      altitudeFt: 500,
+      lookDownDeg: 0,
+      fovYDeg: 60,
+      aspect: 16 / 10,
+      lookYawDeg: -75,
+    });
+    // Point at bearing -75° (West-Northwest) projects near center screen
+    const bx = Math.sin((-75 * Math.PI) / 180) * 10000;
+    const bz = -Math.cos((-75 * Math.PI) / 180) * 10000;
+    const proj = projectWorldPoint(terL, bx, 0, bz)!;
+    expect(Math.abs(proj.ndcX)).toBeLessThan(0.05);
+
+    const lookDn = buildCameraBasis({
+      headingDeg: 0,
+      pitchDeg: 0,
+      bankDeg: 0,
+      altitudeFt: 500,
+      lookDownDeg: 0,
+      fovYDeg: 60,
+      aspect: 16 / 10,
+      lookPitchDeg: -20,
+    });
+    // Looking down moves the forward horizon UP on screen (positive ndcY)
+    const pHorizon = projectWorldPoint(lookDn, 0, 0, -100000)!;
+    expect(pHorizon.ndcY).toBeGreaterThan(0.4);
   });
 });

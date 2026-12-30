@@ -152,6 +152,11 @@
   filter: blur(0px) brightness(1) saturate(1);
 }
 
+.outside-blurred {
+  filter: blur(12px) brightness(0.66) saturate(0.78);
+  transform: scale(1.03);
+}
+
 .avionics-btn {
   background: linear-gradient(180deg, #1c242e 0%, #151b23 100%);
   border: 1px solid #2d3a4a;

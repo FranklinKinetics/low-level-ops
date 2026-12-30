@@ -27,6 +27,8 @@ export const ROUTE_TEMPLATES: RouteTemplate[] = [
     name: 'Buffalo Pound Corridor',
     callsign: 'VIPER 21',
     sector: 'CYMJ / 15 Wing Moose Jaw North-East',
+    initialFuelLb: 750,
+    ipVisualLandmark: 'Hwy 2 Crossroads & Grain Elevator',
     description:
       'Real Saskatchewan prairie corridor northeast of Moose Jaw across Qu’Appelle Valley, Buffalo Pound Lake, and south toward the Trans-Canada Hwy 1.',
     legs: [
@@ -211,6 +213,8 @@ export const ROUTE_TEMPLATES: RouteTemplate[] = [
     name: 'Caronport — Trans-Canada',
     callsign: 'HAWK 14',
     sector: 'CYMJ / 15 Wing Moose Jaw West',
+    initialFuelLb: 560,
+    ipVisualLandmark: 'Caronport Hwy 1 Overpass & Silos',
     description:
       'High-speed prairie run from Caronport along the Trans-Canada Hwy 1 and CPR rail line past Boharm, turning south along Moose Jaw Creek toward Drinkwater.',
     legs: [
@@ -386,6 +390,8 @@ export const ROUTE_TEMPLATES: RouteTemplate[] = [
     name: 'Rouleau Creek South',
     callsign: 'NOMAD 07',
     sector: 'CYMJ / 15 Wing Moose Jaw South-East',
+    initialFuelLb: 390,
+    ipVisualLandmark: 'Hwy 39 Crossroads & Elevator',
     description:
       'Flat section-line run across open Saskatchewan wheatland to Rouleau, followed by a crisp northbound leg to the Trans-Canada Hwy 1.',
     legs: [
@@ -619,20 +625,21 @@ export interface LegDogBox {
   legDurationSec: number;
 }
 
-const START_FUEL_LB = 1840;
-const FUEL_BURN_LB_PER_SEC = 0.45;
+export const HARVARD_BURN_LB_PER_MIN = 10;
+export const HARVARD_BURN_LB_PER_SEC = HARVARD_BURN_LB_PER_MIN / 60;
 
 /** Build CT-156 SMM 4-cell dog box positioned in the open left-side pocket of a leg. */
 export function buildLegDogBox(
   leg: LegPlan,
   legIndex: 0 | 1,
   prevLegsDurationSec: number,
+  initialFuelLb = 750,
 ): LegDogBox {
   const alongPt = destinationPoint(leg.startPoint, leg.plannedTrackDeg, 3.6);
   const perpLeft = (leg.plannedTrackDeg + 270) % 360;
   const anchorPoint = destinationPoint(alongPt, perpLeft, 2.1);
   const plannedTpCumSec = prevLegsDurationSec + leg.durationSec;
-  const rawFuel = START_FUEL_LB - FUEL_BURN_LB_PER_SEC * plannedTpCumSec;
+  const rawFuel = initialFuelLb - HARVARD_BURN_LB_PER_SEC * plannedTpCumSec;
   const fuelRemainingLb = Math.round(rawFuel / 5) * 5;
 
   return {

@@ -4,6 +4,8 @@ import type { FocusZone, GaugeKey, RadioAction, SimSnapshot } from '../engine/ty
 
 interface HarvardPanelProps {
   snapshot: SimSnapshot;
+  lookYawDeg?: number;
+  lookPitchDeg?: number;
   onFocusZone: (zone: FocusZone) => void;
   onTriggerHack: () => void;
   onTriggerHaa: () => void;
@@ -334,6 +336,8 @@ function DualEngineLedColumns({ torquePct, iasKts }: { torquePct: number; iasKts
  */
 export function HarvardPanel({
   snapshot,
+  lookYawDeg = 0,
+  lookPitchDeg = 0,
   onFocusZone,
   onTriggerHack,
   onTriggerHaa,
@@ -390,10 +394,17 @@ export function HarvardPanel({
     { lbl: 'BLEED', sev: 'off' },
   ];
 
+  const txPx = -lookYawDeg * 3.8;
+  const tyPx = lookPitchDeg * 2.6;
+
   return (
     <section
       aria-label="CT-156 Harvard II Freelook Cockpit"
-      className="freelook-cockpit-shell absolute bottom-0 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none select-none safe-pb"
+      className="freelook-cockpit-shell absolute bottom-0 left-1/2 z-20 flex flex-col items-center pointer-events-none select-none safe-pb will-change-transform"
+      style={{
+        transform: `translate3d(calc(-50% + ${txPx.toFixed(1)}px), ${tyPx.toFixed(1)}px, 0)`,
+        transition: 'transform 70ms linear',
+      }}
     >
       {/* Top Nose Cowling + AoA Pod + Barrel Whiskey Compass + Flat Crown Coaming */}
       <svg
@@ -615,9 +626,13 @@ export function HarvardPanel({
                   </div>
                   <div
                     id="readout-timer"
-                    className="font-mono text-[10px] sm:text-sm font-bold text-[#a7f3d0] tabular-nums leading-none"
+                    className={`font-mono text-[10px] sm:text-sm font-bold tabular-nums leading-none ${
+                      snapshot.legSimTime < 0 ? 'text-[#fbbf24]' : 'text-[#a7f3d0]'
+                    }`}
                   >
-                    {formatSimTime(snapshot.legSimTime)}
+                    {snapshot.legSimTime < 0
+                      ? `T-${String(Math.ceil(-snapshot.legSimTime)).padStart(2, '0')}`
+                      : formatSimTime(snapshot.legSimTime)}
                   </div>
                 </div>
                 <button
@@ -735,8 +750,8 @@ export function HarvardPanel({
                 id="btn-gauge-fuel"
                 label="FUEL"
                 value={snapshot.systems.fuel.value}
-                min={800}
-                max={2000}
+                min={200}
+                max={800}
                 displayText={`${snapshot.systems.fuel.value}`}
                 subText="LB"
                 checked={snapshot.systems.fuel.checked}

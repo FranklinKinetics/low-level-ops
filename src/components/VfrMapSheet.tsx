@@ -52,8 +52,8 @@ export function VfrMapSheet({
   const leg1 = snapshot.route.legs[0];
   const leg2 = snapshot.route.legs[1];
   const msaFt = computeRouteMsaFt(snapshot.route);
-  const dogBoxL1 = buildLegDogBox(leg1, 0, 0);
-  const dogBoxL2 = buildLegDogBox(leg2, 1, leg1.durationSec);
+  const dogBoxL1 = buildLegDogBox(leg1, 0, 0, snapshot.route.initialFuelLb);
+  const dogBoxL2 = buildLegDogBox(leg2, 1, leg1.durationSec, snapshot.route.initialFuelLb);
   const tpDenial = snapshot.visualDenial?.active && snapshot.visualDenial.target === 'tpSmall';
   const targetBearing = orientation === 'track-up' ? currentLeg.plannedTrackDeg : 0;
 

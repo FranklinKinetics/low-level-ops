@@ -1,6 +1,6 @@
 import { buildChaosSchedule } from './ChaosScheduler';
 import { destinationPoint, projectOnLeg } from './geo';
-import { getTerrainElevationAt, pickRandomRoute } from './routes';
+import { getTerrainElevationAt, HARVARD_BURN_LB_PER_SEC, pickRandomRoute } from './routes';
 import { angleDiffDeg, formatSimTime, generateDebriefReport, normalizeDeg } from './ScoringEngine';
 import type {
   AlertBanner,
@@ -42,6 +42,7 @@ const TICK_SEC = 0.1;
 const TELEMETRY_INTERVAL_SEC = 0.5;
 const LEG_DISTANCE_TARGET_NM = 12.0;
 const LEG_TIMEOUT_SEC = 195.0; // Safety cap if flying very slow
+const PRE_IP_SEC = 10.0; // 10s visual run-in prior to IP
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -60,9 +61,9 @@ function createInitialGates(): Record<GateId, GateState> {
   };
 }
 
-function createInitialSystems(): SystemsGauges {
+function createInitialSystems(startFuelLb = 750): SystemsGauges {
   return {
-    fuel: { key: 'fuel', label: 'FUEL REM', value: 1840, unit: 'LB', status: 'normal', checked: false, note: 'BALANCED' },
+    fuel: { key: 'fuel', label: 'FUEL REM', value: startFuelLb, unit: 'LB', status: 'normal', checked: false, note: 'BALANCED' },
     hydraulics: { key: 'hydraulics', label: 'HYD PRESS', value: 2980, unit: 'PSI', status: 'normal', checked: false, note: 'NOMINAL' },
     engineTemp: { key: 'engineTemp', label: 'ITT / EGT', value: 642, unit: '°C', status: 'normal', checked: false, note: 'NOMINAL' },
     oilPressure: { key: 'oilPressure', label: 'OIL PRESS', value: 78, unit: 'PSI', status: 'normal', checked: false, note: 'NOMINAL' },
@@ -107,6 +108,8 @@ export class SimEngine {
   private legDistanceNm = 0;
   private revisedEtaSec: number | null = null;
   private lastTelemetryAt = -1;
+  private fuelExactLb = 750;
+  private ipCrossed = false;
 
   // Aircraft physics
   private lat = 50.435;
@@ -320,17 +323,24 @@ export class SimEngine {
     this.paused = false;
     this.totalSimTime = 0;
     this.legNumber = 1;
-    this.legSimTime = 0;
-    this.legDistanceNm = 0;
+    this.legSimTime = -PRE_IP_SEC;
     this.revisedEtaSec = null;
     this.lastTelemetryAt = -1;
     this.accumulatorSec = 0;
     this.lastWallMs = Date.now();
+    this.ipCrossed = false;
 
     const leg1 = this.route.legs[0];
+    const preIpNm = (240 / 3600) * PRE_IP_SEC;
+    const spawnPt = destinationPoint(
+      leg1.startPoint,
+      (leg1.plannedTrackDeg + 180) % 360,
+      preIpNm,
+    );
     const startTerr = getTerrainElevationAt(leg1, 0);
-    this.lat = leg1.startPoint.lat;
-    this.lng = leg1.startPoint.lng;
+    this.lat = spawnPt.lat;
+    this.lng = spawnPt.lng;
+    this.legDistanceNm = -preIpNm;
     this.crossTrackNm = 0;
     this.headingDeg = leg1.plannedTrackDeg;
     this.mslAltitudeFt = startTerr + 500;
@@ -366,7 +376,8 @@ export class SimEngine {
     this.fiveT = createFiveT();
     this.tpBrief = createTpBrief();
     this.nextLegPrep = createNextLegPrep();
-    this.systems = createInitialSystems();
+    this.fuelExactLb = this.route.initialFuelLb;
+    this.systems = createInitialSystems(this.route.initialFuelLb);
 
     this.schedule = buildChaosSchedule(this.difficulty, opts?.seed);
     this.activeHazards = [];
@@ -392,7 +403,7 @@ export class SimEngine {
     this.lastVoiceTranscript = '';
 
     this.logEvent('system', 'SORTIE_START', `Sortie launched: ${this.route.name} (${this.difficulty.toUpperCase()})`, 'info');
-    this.pushBanner(`${leg1.name} — Tap Davtron [HACK] to start stopwatch`, 'info', 8);
+    this.pushBanner(`RUN-IN (10s): HACK OVER ${this.route.ipVisualLandmark.toUpperCase()}`, 'info', 9);
     this.startLoop();
     this.emit();
   }
@@ -493,18 +504,23 @@ export class SimEngine {
     const trkDeg = this.getGroundTrackDeg();
     const stepNm = (gsKts / 3600) * dt;
 
-    // Advance real geodetic position along ground track & project onto leg
+    // Advance real geodetic position along ground track & project onto leg (signed during 10s pre-IP run-in)
     const leg = this.getCurrentLeg();
     const nextPos = destinationPoint({ lat: this.lat, lng: this.lng }, trkDeg, stepNm);
     this.lat = nextPos.lat;
     this.lng = nextPos.lng;
     const proj = projectOnLeg(nextPos, leg.startPoint, leg.endPoint, leg.plannedTrackDeg);
-    this.legDistanceNm = Math.max(0, proj.alongTrackNm);
+    this.legDistanceNm = proj.alongTrackNm;
     this.crossTrackNm = proj.crossTrackNm;
+
+    if (this.legNumber === 1 && !this.ipCrossed && this.legDistanceNm >= 0) {
+      this.ipCrossed = true;
+      this.logEvent('leg', 'IP_CROSSED', `Crossed IP (${this.route.ipVisualLandmark})`, 'info');
+    }
 
     // Active altitude dynamics (stick pitch climb/descent + MSL drift over undulating terrain)
     const prevMsl = this.mslAltitudeFt;
-    const terrFt = getTerrainElevationAt(leg, this.legDistanceNm);
+    const terrFt = getTerrainElevationAt(leg, Math.max(0, this.legDistanceNm));
     const climbFt = this.pitchDeg * 7.0 * dt;
     this.mslAltitudeFt = clamp(this.mslAltitudeFt + altDrift + climbFt, terrFt + 180, terrFt + 1050);
     this.altitudeFt = clamp(this.mslAltitudeFt - terrFt, 180, 1050);
@@ -515,8 +531,13 @@ export class SimEngine {
     this.bankVisualDeg = this.bankVisualDeg * Math.pow(0.18, dt) + this.bankDeg * (1 - Math.pow(0.25, dt)) * 0.2;
     this.pitchVisualDeg = this.pitchVisualDeg * Math.pow(0.22, dt) + this.pitchDeg * (1 - Math.pow(0.25, dt)) * 0.2;
 
-    // Subtle fuel burn
-    this.systems.fuel.value = Math.max(900, Number((this.systems.fuel.value - 0.45 * dt).toFixed(0)));
+    // Authentic CT-156 Harvard II fuel burn (10 lb/min)
+    this.fuelExactLb = Math.max(120, this.fuelExactLb - HARVARD_BURN_LB_PER_SEC * dt);
+    this.systems.fuel.value = Math.round(this.fuelExactLb);
+    if (this.fuelExactLb <= 300) {
+      this.systems.fuel.status = 'caution';
+      this.systems.fuel.note = 'LOW FUEL';
+    }
 
     // Low altitude GPWS alert (delayed to <325' without exact AGL leak in visual mode)
     const warnThreshold = this.altitudeMode === 'visual' ? 325 : 350;
@@ -651,13 +672,21 @@ export class SimEngine {
         this.logEvent('disruption', 'RADIO_CALL', `126.7 call (${call.isFactor ? 'FACTOR' : 'Non-Factor'}): ${call.callsign} — ${call.altitudeText}`, call.isFactor ? 'caution' : 'info');
         this.callbacks.onRadioCall?.(call);
       } else if (ev.kind === 'hazard') {
+        const xOff = ev.payload.hazardXOffset ?? 0.1;
+        const bOff = ev.payload.hazardBearingOffsetDeg ?? Math.round(xOff * 48);
+        const absB = Math.abs(bOff);
+        const defaultSector: 'primary' | 'secondary' | 'tertiary' =
+          absB <= 25 ? 'primary' : absB <= 54 ? 'secondary' : 'tertiary';
         const hazard: WindscreenHazard = {
           id: ev.id,
           kind: ev.payload.hazardKind ?? 'tower',
-          label: ev.payload.hazardLabel ?? 'OBSTACLE 500\'',
+          label: ev.payload.hazardLabel ?? "300' GUYED TOWER",
           spawnedAt: this.legSimTime,
-          passAt: this.legSimTime + (ev.payload.hazardDuration ?? 14),
-          xOffset: ev.payload.hazardXOffset ?? 0.1,
+          passAt: this.legSimTime + (ev.payload.hazardDuration ?? 20),
+          xOffset: xOff,
+          bearingOffsetDeg: bOff,
+          heightFt: ev.payload.hazardHeightFt ?? (ev.payload.hazardKind === 'tower' ? 300 : 500),
+          sector: ev.payload.hazardSector ?? defaultSector,
           acknowledged: false,
           acknowledgedAt: null,
           missed: false,
@@ -666,8 +695,7 @@ export class SimEngine {
         this.hazardStats.total++;
         this.disruptionsSoFarThisLeg++;
         this.addDisruptionRecord(ev.id, 'hazard', hazard.label);
-        this.logEvent('disruption', 'HAZARD_SPAWN', `Pop-up obstacle: ${hazard.label}`, 'critical');
-        this.pushBanner(`LOOKOUT! ${hazard.label} — Click windscreen`, 'critical', 6);
+        this.logEvent('disruption', 'HAZARD_SPAWN', `Pop-up obstacle (${hazard.sector.toUpperCase()}): ${hazard.label}`, 'critical');
         this.callbacks.onAlertTone?.('hazard');
       } else if (ev.kind === 'visualDenial') {
         const duration = ev.payload.denialDuration ?? 26;
@@ -795,6 +823,7 @@ export class SimEngine {
     this.legNumber = 2;
     this.legSimTime = 0;
     this.legDistanceNm = 0;
+    this.ipCrossed = true;
     this.lat = leg2.startPoint.lat;
     this.lng = leg2.startPoint.lng;
     this.crossTrackNm = 0;
@@ -822,8 +851,9 @@ export class SimEngine {
     // Preserve fuel burn, reset check flags for Leg 2 Ops Check
     for (const key of ['fuel', 'hydraulics', 'engineTemp', 'oilPressure'] as GaugeKey[]) {
       this.systems[key].checked = false;
-      this.systems[key].status = 'normal';
-      this.systems[key].note = key === 'fuel' ? 'BALANCED' : 'NOMINAL';
+      this.systems[key].status = key === 'fuel' && this.fuelExactLb <= 300 ? 'caution' : 'normal';
+      this.systems[key].note =
+        key === 'fuel' ? (this.fuelExactLb <= 300 ? 'LOW FUEL' : 'BALANCED') : 'NOMINAL';
     }
     this.systems.oilPressure.value = 77;
 
@@ -885,7 +915,7 @@ export class SimEngine {
 
   public adjustAltitude(deltaFt: number): void {
     if (this.phase !== 'flying') return;
-    const terr = getTerrainElevationAt(this.getCurrentLeg(), this.legDistanceNm);
+    const terr = getTerrainElevationAt(this.getCurrentLeg(), Math.max(0, this.legDistanceNm));
     this.mslAltitudeFt = clamp(this.mslAltitudeFt + deltaFt, terr + 180, terr + 1050);
     this.altitudeFt = clamp(this.mslAltitudeFt - terr, 180, 1050);
     this.vsiFpm = clamp(this.vsiFpm + deltaFt * 14, -1800, 1800);
@@ -936,6 +966,13 @@ export class SimEngine {
     if (this.phase !== 'flying') return;
     this.registerHaalInput();
     this.logEvent('haal', 'HAAL_SCAN', `HAAL scan checked (${Math.round(this.altitudeFt)}' / ${Math.round(this.getGroundSpeedKts())} kt GS / TRK ${String(Math.round(this.getGroundTrackDeg())).padStart(3, '0')}°)`, 'info');
+    this.emit();
+  }
+
+  /** Called when the pilot actively pans free-look across Secondary/Tertiary lookout zones. */
+  public registerLookoutScan(): void {
+    if (this.phase !== 'flying') return;
+    this.registerHaalInput();
     this.emit();
   }
 
@@ -1038,7 +1075,11 @@ export class SimEngine {
     if (this.phase !== 'flying') return;
     if (this.gates.hack.status === 'done') return;
 
-    const onTime = this.legSimTime <= GATE_IDEAL_WINDOWS.hack.end;
+    const onTime = this.legSimTime >= -4.0 && this.legSimTime <= GATE_IDEAL_WINDOWS.hack.end;
+    if (this.legSimTime < 0 && this.legSimTime >= -4.0) {
+      this.legSimTime = 0;
+      this.ipCrossed = true;
+    }
     this.completeGate('hack', 'done', onTime);
     if (this.gates.haa.status === 'pending') this.gates.haa.status = 'active';
     this.logEvent('gate', 'GATE_HACK', `Leg ${this.legNumber} stopwatch hacked at ${formatSimTime(this.legSimTime)}`, onTime ? 'good' : 'caution');
@@ -1162,6 +1203,17 @@ export class SimEngine {
       `Checked ${this.systems[key].label}: ${this.systems[key].value} ${this.systems[key].unit}`,
       this.systems[key].status === 'caution' ? 'caution' : 'info',
     );
+    const allChecked = (['fuel', 'hydraulics', 'engineTemp', 'oilPressure'] as GaugeKey[]).every(
+      (k) => this.systems[k].checked,
+    );
+    if (
+      allChecked &&
+      this.gates.opsCheck.status !== 'done' &&
+      this.gates.opsCheck.status !== 'compressed'
+    ) {
+      this.completeOpsCheck('full');
+      return;
+    }
     this.emit();
   }
 
@@ -1494,6 +1546,8 @@ export class SimEngine {
       legSimTime: this.legSimTime,
       legDistanceNm: this.legDistanceNm,
       revisedEtaSec: this.revisedEtaSec,
+      ipCrossed: this.ipCrossed,
+      preIpRemainingSec: this.legNumber === 1 && !this.ipCrossed ? Math.max(0, -this.legSimTime) : 0,
 
       lat: this.lat,
       lng: this.lng,
@@ -1503,7 +1557,7 @@ export class SimEngine {
       plannedTrackDeg: leg.plannedTrackDeg,
       altitudeFt: this.altitudeFt,
       mslAltitudeFt: this.mslAltitudeFt,
-      terrainElevationFt: getTerrainElevationAt(leg, this.legDistanceNm),
+      terrainElevationFt: getTerrainElevationAt(leg, Math.max(0, this.legDistanceNm)),
       vsiFpm: this.vsiFpm,
       bankDeg: this.bankDeg,
       pitchDeg: this.pitchDeg,

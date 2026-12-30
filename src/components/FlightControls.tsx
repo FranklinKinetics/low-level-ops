@@ -60,12 +60,11 @@ export function FlightControls({
 
   const kneeboardLocked = snapshot.kneeboardLockedRemainingSec > 0;
   const mapOpen = snapshot.focusZone === 'map';
-  const hideOnPhone = snapshot.focusZone !== 'outside';
 
   return (
     <div
       className={`pointer-events-none absolute inset-x-0 bottom-[285px] md:bottom-2.5 px-2 lg:px-3.5 items-end justify-between z-[25] ${
-        hideOnPhone ? 'hidden md:flex' : 'flex'
+        mapOpen ? 'hidden md:flex' : 'flex'
       }`}
     >
       {/* Left side: Translucent Throttle Lever + optional Voice PTT button */}

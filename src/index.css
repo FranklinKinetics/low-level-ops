@@ -61,34 +61,34 @@
 
 /* Compact scaling inside circular canopy bow for portrait phones, desktop, and short landscape phones */
 .freelook-cockpit-shell {
-  width: 78%;
-  max-width: 340px;
+  width: 86%;
+  max-width: 356px;
 }
 @media (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(68%, 620px);
+    width: min(70%, 620px);
     max-width: 620px;
   }
 }
 @media (min-width: 768px) {
   .freelook-cockpit-shell {
-    width: min(60%, 660px);
+    width: min(62%, 660px);
     max-width: 660px;
   }
 }
 @media (min-width: 1024px) {
   .freelook-cockpit-shell {
-    width: min(55%, 680px);
+    width: min(56%, 680px);
     max-width: 680px;
   }
 }
 @media (max-height: 460px) and (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(50%, 430px);
-    max-width: 430px;
+    width: min(52%, 440px);
+    max-width: 440px;
   }
   .freelook-shroud-svg {
-    max-height: 74px;
+    max-height: 58px;
   }
   .freelook-footwell-svg {
     display: none;
@@ -127,7 +127,7 @@
 }
 
 .gaze-fuzzy {
-  filter: blur(3.8px) brightness(0.86) saturate(0.92);
+  filter: blur(3.6px) brightness(0.88) saturate(0.92);
 }
 
 .gaze-sharp {

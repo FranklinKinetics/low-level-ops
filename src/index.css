@@ -59,6 +59,12 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
+/* Shared explicit square MFD bezel size so EADI and EHSI always match pixel-for-pixel */
+.freelook-mfd-box {
+  width: 66px;
+  height: 66px;
+}
+
 /* Compact scaling inside circular canopy bow for portrait phones, desktop, and short landscape phones */
 .freelook-cockpit-shell {
   width: 86%;
@@ -69,11 +75,19 @@
     width: min(70%, 620px);
     max-width: 620px;
   }
+  .freelook-mfd-box {
+    width: 102px;
+    height: 102px;
+  }
 }
 @media (min-width: 768px) {
   .freelook-cockpit-shell {
     width: min(62%, 660px);
     max-width: 660px;
+  }
+  .freelook-mfd-box {
+    width: 114px;
+    height: 114px;
   }
 }
 @media (min-width: 1024px) {
@@ -100,6 +114,10 @@
   .freelook-mfd {
     max-width: 44px;
     max-height: 44px;
+  }
+  .freelook-mfd-box {
+    width: 56px;
+    height: 56px;
   }
 }
 

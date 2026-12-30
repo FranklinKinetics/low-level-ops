@@ -158,13 +158,14 @@ function EadiGauge({
   const clipId = mini ? 'stby-eadi-clip' : 'eadi-clip';
   return (
     <div
+      id={mini ? undefined : 'gauge-eadi'}
       className={`harvard-bezel p-0.5 flex items-center justify-center ${
-        mini ? 'w-6 h-6 sm:w-8 sm:h-8 rounded-full shrink-0' : 'rounded-[5px] aspect-square'
+        mini ? 'w-6 h-6 sm:w-8 sm:h-8 rounded-full shrink-0' : 'rounded-[5px] freelook-mfd-box shrink-0 mx-auto'
       }`}
     >
       <svg
         viewBox="0 0 80 80"
-        className={mini ? 'w-full h-full' : 'w-full h-full freelook-mfd max-w-[80px] max-h-[80px]'}
+        className="w-full h-full"
       >
         <defs>
           <clipPath id={clipId}>
@@ -236,8 +237,11 @@ function EhsiGauge({
     { d: 270, l: 'W' },
   ];
   return (
-    <div className="harvard-bezel rounded-[5px] p-0.5 flex items-center justify-center aspect-square">
-      <svg viewBox="0 0 80 80" className="w-full h-full freelook-mfd max-w-[80px] max-h-[80px]">
+    <div
+      id="gauge-ehsi"
+      className="harvard-bezel rounded-[5px] p-0.5 flex items-center justify-center freelook-mfd-box shrink-0 mx-auto"
+    >
+      <svg viewBox="0 0 80 80" className="w-full h-full">
         <rect x="4" y="4" width="72" height="72" rx="5" fill="#070b0f" stroke="#334155" strokeWidth="1.5" />
         <rect x="27" y="6" width="26" height="11" rx="1.5" fill="#111827" stroke="#94a3b8" strokeWidth="0.8" />
         <text x="40" y="14" fill="#edf2f7" fontSize="7.5" fontFamily="JetBrains Mono, monospace" fontWeight="700" textAnchor="middle">
@@ -316,7 +320,7 @@ function DualEngineLedColumns({ torquePct, iasKts }: { torquePct: number; iasKts
   );
 
   return (
-    <div className="harvard-bezel rounded-[4px] px-1 py-1 flex items-center justify-center gap-1.5 h-full w-full max-w-[54px] mx-auto">
+    <div className="harvard-bezel rounded-[4px] px-0.5 sm:px-1 py-1 flex items-center justify-center gap-1 sm:gap-1.5 h-full w-full max-w-[44px] sm:max-w-[52px] mx-auto">
       {renderCol('TQ', tqLit)}
       {renderCol('NP', npLit)}
     </div>
@@ -546,7 +550,7 @@ export function HarvardPanel({
               e.stopPropagation();
               focusIfNeeded('flight');
             }}
-            className="w-[56%] mx-auto grid grid-cols-[minmax(0,0.88fr)_minmax(0,1.24fr)_minmax(0,0.88fr)] gap-1 sm:gap-1.5 items-center"
+            className="w-[62%] sm:w-[58%] mx-auto grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-1 sm:gap-1.5 items-center"
           >
             <AnalogDial
               id="readout-ias-dial"
@@ -586,7 +590,7 @@ export function HarvardPanel({
           </div>
 
           {/* Row 2 — Full-Width Middle Panel directly beneath 45° sloped shoulders */}
-          <div className="grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.56fr)_minmax(0,1.04fr)] gap-1.5 sm:gap-2 items-stretch">
+          <div className="grid grid-cols-[minmax(0,0.92fr)_minmax(0,1.76fr)_minmax(0,0.92fr)] sm:grid-cols-[minmax(0,0.96fr)_minmax(0,1.68fr)_minmax(0,0.96fr)] gap-1 sm:gap-2 items-stretch">
             {/* Left Wing: Davtron M850 Chronometer + Amber GPS/FMS Display */}
             <div
               id="cluster-comms"
@@ -699,7 +703,7 @@ export function HarvardPanel({
                 e.stopPropagation();
                 focusIfNeeded('flight');
               }}
-              className="grid grid-cols-[minmax(0,0.84fr)_minmax(0,1.26fr)_minmax(0,0.84fr)] gap-1 sm:gap-1.5 items-center min-w-0 cursor-pointer"
+              className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-1 sm:gap-1.5 items-center min-w-0 cursor-pointer"
             >
               <DualEngineLedColumns torquePct={snapshot.torquePct} iasKts={snapshot.iasKts} />
               <EhsiGauge
@@ -799,7 +803,7 @@ export function HarvardPanel({
           </div>
 
           {/* Row 3 — Lower Panel: VHF 126.7 | Mini Stby ASI + Attitude Ball + Mini ALT + HAA | 4×3 Caution Matrix + FUEL/OPS */}
-          <div className="w-[96%] mx-auto grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.56fr)_minmax(0,1.04fr)] gap-1.5 sm:gap-2 items-center">
+          <div className="w-[96%] mx-auto grid grid-cols-[minmax(0,0.92fr)_minmax(0,1.76fr)_minmax(0,0.92fr)] sm:grid-cols-[minmax(0,0.96fr)_minmax(0,1.68fr)_minmax(0,0.96fr)] gap-1 sm:gap-2 items-center">
             {/* Left Lower: VHF 126.70 Radio Control Head */}
             <div
               onClick={(e) => {
@@ -892,8 +896,8 @@ export function HarvardPanel({
                   mini
                 />
               </div>
-              <span id="readout-hdg" className="text-[#e2e8f0] tabular-nums truncate hidden lg:inline">
-                {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}° · XTK{' '}
+              <span id="readout-hdg" className="text-[#e2e8f0] text-[7.5px] tabular-nums whitespace-nowrap hidden lg:inline">
+                {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}°{' '}
                 {Math.abs(snapshot.crossTrackNm).toFixed(1)}
                 {snapshot.crossTrackNm >= 0 ? 'R' : 'L'}
               </span>

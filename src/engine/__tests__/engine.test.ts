@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
-import { bearingAndDistanceNm, destinationPoint, projectOnLeg } from '../geo';
+import { bearingAndDistanceNm, destinationPoint, formatSmmTime, projectOnLeg } from '../geo';
 import { buildCameraBasis, latLngToNormMercator, projectWorldPoint } from '../PrairieRenderer3D';
-import { buildLegSpotHeights, getRouteById } from '../routes';
+import { buildLegDogBox, buildLegSpotHeights, computeRouteMsaFt, getRouteById } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
 
@@ -41,6 +41,38 @@ describe('Geodetic CYMJ routes & projection math', () => {
       expect(peaks.length).toBeGreaterThanOrEqual(1);
       expect(peaks[0].elevationFt).toBe(maxElev);
     }
+  });
+
+  it('formats CT-156 SMM MM+SS times, builds 4-cell leg dog boxes, and computes route MSA', () => {
+    expect(formatSmmTime(0)).toBe('00+00');
+    expect(formatSmmTime(90)).toBe('01+30');
+    expect(formatSmmTime(180)).toBe('03+00');
+    expect(formatSmmTime(191)).toBe('03+11');
+    expect(formatSmmTime(360)).toBe('06+00');
+
+    const route = getRouteById('buffalo-pound');
+    const db1 = buildLegDogBox(route.legs[0], 0, 0);
+    const db2 = buildLegDogBox(route.legs[1], 1, route.legs[0].durationSec);
+
+    expect(db1.legNumber).toBe(1);
+    expect(db1.trackDeg).toBe(48);
+    expect(db1.headingDeg).toBe(48);
+    expect(db1.speedKts).toBe(240);
+    expect(db1.plannedTpCumSec).toBe(180);
+    expect(db1.fuelRemainingLb).toBe(1760);
+
+    expect(db2.legNumber).toBe(2);
+    expect(db2.trackDeg).toBe(156);
+    expect(db2.plannedTpCumSec).toBe(360);
+    expect(db2.fuelRemainingLb).toBe(1680);
+
+    // Verify dog box anchor sits left of track (~2.1 NM L, ~3.6 NM along)
+    const p1 = projectOnLeg(db1.anchorPoint, route.legs[0].startPoint, route.legs[0].endPoint, route.legs[0].plannedTrackDeg);
+    expect(p1.alongTrackNm).toBeCloseTo(3.6, 1);
+    expect(p1.crossTrackNm).toBeCloseTo(-2.1, 1);
+
+    // Buffalo Pound max terrain is 1985 ft -> 1985 + 1000 = 2985 -> ceil to 3000 ft
+    expect(computeRouteMsaFt(route)).toBe(3000);
   });
 });
 

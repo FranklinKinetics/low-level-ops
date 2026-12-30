@@ -116,3 +116,11 @@ export function buildLegTickPoints(
   }
   return ticks;
 }
+
+/** Formats non-negative seconds into CT-156 SMM MM+SS notation (e.g. 180 -> "03+00"). */
+export function formatSmmTime(sec: number): string {
+  const total = Math.max(0, Math.round(sec));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}+${String(s).padStart(2, '0')}`;
+}

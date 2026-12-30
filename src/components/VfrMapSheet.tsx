@@ -1,9 +1,8 @@
 import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Compass, Eye, Layers, Lock } from 'lucide-react';
-import { buildLegTickPoints } from '../engine/geo';
-import { buildLegSpotHeights } from '../engine/routes';
-import { formatSimTime } from '../engine/ScoringEngine';
+import { buildLegTickPoints, formatSmmTime } from '../engine/geo';
+import { buildLegDogBox, buildLegSpotHeights, computeRouteMsaFt } from '../engine/routes';
 import type { FiveTSubItems, NextLegSubItems, SimSnapshot } from '../engine/types';
 
 interface VfrMapSheetProps {
@@ -17,7 +16,7 @@ interface VfrMapSheetProps {
 function getLegBounds(
   start: { lat: number; lng: number },
   end: { lat: number; lng: number },
-  pad = 0.045,
+  pad = 0.062,
 ): [[number, number], [number, number]] {
   return [
     [Math.min(start.lng, end.lng) - pad, Math.min(start.lat, end.lat) - pad * 0.8],
@@ -36,9 +35,15 @@ export function VfrMapSheet({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const northArrowRef = useRef<HTMLDivElement | null>(null);
+  const liveStateRef = useRef<{ legNumber: 1 | 2; revisedEtaSec: number | null }>({
+    legNumber: snapshot.legNumber,
+    revisedEtaSec: snapshot.revisedEtaSec,
+  });
+  const syncOverlayRef = useRef<(() => void) | null>(null);
   const [layerMode, setLayerMode] = useState<'topo' | 'sat'>('topo');
   const [orientation, setOrientation] = useState<'track-up' | 'north-up'>('track-up');
   const [mobileTab, setMobileTab] = useState<'map' | 'card'>('map');
+  const [cardSection, setCardSection] = useState<'fiveT' | 'tp' | 'next'>('fiveT');
   const [mapError, setMapError] = useState(false);
 
   const visible = snapshot.focusZone === 'map';
@@ -46,8 +51,20 @@ export function VfrMapSheet({
   const currentLeg = snapshot.route.legs[snapshot.legNumber - 1];
   const leg1 = snapshot.route.legs[0];
   const leg2 = snapshot.route.legs[1];
+  const msaFt = computeRouteMsaFt(snapshot.route);
+  const dogBoxL1 = buildLegDogBox(leg1, 0, 0);
+  const dogBoxL2 = buildLegDogBox(leg2, 1, leg1.durationSec);
   const tpDenial = snapshot.visualDenial?.active && snapshot.visualDenial.target === 'tpSmall';
   const targetBearing = orientation === 'track-up' ? currentLeg.plannedTrackDeg : 0;
+
+  // Keep live timing/leg state synced into SVG overlay without rebuilding MapLibre
+  useEffect(() => {
+    liveStateRef.current = {
+      legNumber: snapshot.legNumber,
+      revisedEtaSec: snapshot.revisedEtaSec,
+    };
+    syncOverlayRef.current?.();
+  }, [snapshot.legNumber, snapshot.revisedEtaSec]);
 
   useEffect(() => {
     if (!visible || locked || !mapElRef.current) return;
@@ -60,13 +77,9 @@ export function VfrMapSheet({
       const ticksL1 = buildLegTickPoints(leg1.startPoint, leg1.plannedTrackDeg, leg1.durationSec, leg1.distanceNm);
       const ticksL2 = buildLegTickPoints(leg2.startPoint, leg2.plannedTrackDeg, leg2.durationSec, leg2.distanceNm);
       const spotHeights = [...buildLegSpotHeights(leg1), ...buildLegSpotHeights(leg2)];
-
-      const waypointsList = [
-        { label: 'IP', color: '#e11d48', point: leg1.startPoint },
-        { label: `GS1: ${leg1.gsCheckpoint.name}`, color: '#0284c7', point: leg1.gsPoint },
-        { label: `TP1: ${leg1.turnPoint.name}`, color: '#c026d3', point: leg1.endPoint },
-        { label: `GS2: ${leg2.gsCheckpoint.name}`, color: '#0284c7', point: leg2.gsPoint },
-        { label: `TP2: ${leg2.turnPoint.name}`, color: '#16a34a', point: leg2.endPoint },
+      const dogBoxes = [
+        { leg: leg1, box: dogBoxL1 },
+        { leg: leg2, box: dogBoxL2 },
       ];
 
       const initBearing = orientation === 'track-up' ? currentLeg.plannedTrackDeg : 0;
@@ -78,7 +91,7 @@ export function VfrMapSheet({
         attributionControl: false,
         bearing: initBearing,
         bounds: activeBounds,
-        fitBoundsOptions: { padding: 36, bearing: initBearing },
+        fitBoundsOptions: { padding: 42, bearing: initBearing },
         style: {
           version: 8,
           sources: {
@@ -119,54 +132,12 @@ export function VfrMapSheet({
         zoom: 10.2,
       });
 
-      // Add crisp HTML label markers
-      for (const wp of waypointsList) {
-        const el = document.createElement('div');
-        el.textContent = wp.label;
-        el.style.cssText = `
-          font-family: 'JetBrains Mono', monospace;
-          font-size: 9px;
-          font-weight: 700;
-          color: #0f172a;
-          background: rgba(255,255,255,0.94);
-          border: 1.5px solid ${wp.color};
-          border-radius: 3px;
-          padding: 1px 4px;
-          white-space: nowrap;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-          pointer-events: none;
-          transform: translateY(-10px);
-        `;
-        new maplibregl.Marker({ element: el, anchor: 'bottom' })
-          .setLngLat([wp.point.lng, wp.point.lat])
-          .addTo(map);
-      }
-
-      // Add 1:00 / 1:30 / 2:00 timing tick labels
-      for (const tk of [...ticksL1, ...ticksL2]) {
-        if (tk.sec % 60 !== 0 && tk.sec !== 90) continue;
-        const el = document.createElement('div');
-        el.textContent = tk.label;
-        el.style.cssText = `
-          font-family: 'JetBrains Mono', monospace;
-          font-size: 8px;
-          font-weight: 700;
-          color: #9d174d;
-          background: rgba(255,255,255,0.9);
-          border: 1px solid rgba(190,24,93,0.4);
-          border-radius: 2px;
-          padding: 0 3px;
-          pointer-events: none;
-        `;
-        new maplibregl.Marker({ element: el, anchor: 'left', offset: [8, 0] })
-          .setLngLat([tk.perpEnd.lng, tk.perpEnd.lat])
-          .addTo(map);
-      }
-
       // Sync projected SVG vector overlay directly to MapLibre camera (automatically rotates with bearing!)
       const syncOverlay = () => {
         const svg = svgRef.current;
         if (!svg || !map) return;
+
+        const { legNumber: activeLegNum, revisedEtaSec } = liveStateRef.current;
 
         if (northArrowRef.current) {
           northArrowRef.current.style.transform = `rotate(${(-map.getBearing()).toFixed(1)}deg)`;
@@ -178,81 +149,400 @@ export function VfrMapSheet({
         const l1e = p(leg1.endPoint);
         const l2s = p(leg2.startPoint);
         const l2e = p(leg2.endPoint);
+        const gs1 = p(leg1.gsPoint);
+        const gs2 = p(leg2.gsPoint);
 
         const ns = 'http://www.w3.org/2000/svg';
         while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-        const addLine = (x1: number, y1: number, x2: number, y2: number, stroke: string, width: number, dash?: string) => {
-          const el = document.createElementNS(ns, 'line');
-          el.setAttribute('x1', x1.toFixed(1));
-          el.setAttribute('y1', y1.toFixed(1));
-          el.setAttribute('x2', x2.toFixed(1));
-          el.setAttribute('y2', y2.toFixed(1));
-          el.setAttribute('stroke', stroke);
-          el.setAttribute('stroke-width', String(width));
-          el.setAttribute('stroke-linecap', 'round');
-          if (dash) el.setAttribute('stroke-dasharray', dash);
-          svg.appendChild(el);
+        const makeEl = <K extends keyof SVGElementTagNameMap>(
+          tag: K,
+          attrs: Record<string, string | number>,
+          parent: SVGElement = svg,
+        ) => {
+          const el = document.createElementNS(ns, tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            el.setAttribute(k, String(v));
+          }
+          parent.appendChild(el);
+          return el;
         };
 
-        // White halo casing for contrast on both Topo and Satellite tiles
-        addLine(l1s.x, l1s.y, l1e.x, l1e.y, 'rgba(255,255,255,0.85)', 6.5);
-        addLine(l2s.x, l2s.y, l2e.x, l2e.y, 'rgba(255,255,255,0.8)', 5.5, '9 7');
+        const addLine = (x1: number, y1: number, x2: number, y2: number, stroke: string, width: number, dash?: string) => {
+          const attrs: Record<string, string | number> = {
+            x1: x1.toFixed(1),
+            y1: y1.toFixed(1),
+            x2: x2.toFixed(1),
+            y2: y2.toFixed(1),
+            stroke,
+            'stroke-width': width,
+            'stroke-linecap': 'round',
+          };
+          if (dash) attrs['stroke-dasharray'] = dash;
+          makeEl('line', attrs);
+        };
 
-        // Magenta VNC-style track lines
-        addLine(l1s.x, l1s.y, l1e.x, l1e.y, '#d946ef', 3.5);
-        addLine(l2s.x, l2s.y, l2e.x, l2e.y, '#9333ea', 3, '9 7');
+        // White halo casing + crisp CT-156 SMM dark-ink route tracks
+        const l1Active = activeLegNum === 1;
+        const l2Active = activeLegNum === 2;
+        addLine(l1s.x, l1s.y, l1e.x, l1e.y, 'rgba(255,255,255,0.88)', l1Active ? 5.8 : 4.8, l1Active ? undefined : '8 6');
+        addLine(l2s.x, l2s.y, l2e.x, l2e.y, 'rgba(255,255,255,0.88)', l2Active ? 5.8 : 4.8, l2Active ? undefined : '8 6');
 
-        // 30-second perpendicular timing tick marks
-        for (const tk of [...ticksL1, ...ticksL2]) {
-          const a = p(tk.perpStart);
-          const b = p(tk.perpEnd);
-          const major = tk.sec % 60 === 0;
-          addLine(a.x, a.y, b.x, b.y, 'rgba(255,255,255,0.85)', major ? 4.5 : 3.2);
-          addLine(a.x, a.y, b.x, b.y, '#be185d', major ? 2.6 : 1.9);
-        }
+        addLine(l1s.x, l1s.y, l1e.x, l1e.y, l1Active ? '#111827' : '#334155', l1Active ? 3.2 : 2.6, l1Active ? undefined : '8 6');
+        addLine(l2s.x, l2s.y, l2e.x, l2e.y, l2Active ? '#111827' : '#334155', l2Active ? 3.2 : 2.6, l2Active ? undefined : '8 6');
 
-        // Waypoint circles
-        for (const wp of waypointsList) {
-          const pt = p(wp.point);
-          const c = document.createElementNS(ns, 'circle');
-          c.setAttribute('cx', pt.x.toFixed(1));
-          c.setAttribute('cy', pt.y.toFixed(1));
-          c.setAttribute('r', '6');
-          c.setAttribute('fill', wp.color);
-          c.setAttribute('stroke', '#ffffff');
-          c.setAttribute('stroke-width', '2');
-          svg.appendChild(c);
-        }
+        // 30-second perpendicular dark-ink timing tick marks + RIGHT-side labels (clear of left-side dog box)
+        const drawLegTicks = (
+          ticks: ReturnType<typeof buildLegTickPoints>,
+          legOffsetSec: number,
+        ) => {
+          for (const tk of ticks) {
+            const a = p(tk.perpStart);
+            const b = p(tk.perpEnd);
+            const major = tk.sec % 60 === 0;
+            addLine(a.x, a.y, b.x, b.y, 'rgba(255,255,255,0.9)', major ? 4.4 : 3.2);
+            addLine(a.x, a.y, b.x, b.y, '#111827', major ? 2.4 : 1.7);
 
-        // VNC Spot Heights (rotate accurately in Track-Up / North-Up while keeping elevation text upright)
+            if (major || tk.sec === 90) {
+              const cumSec = legOffsetSec + tk.sec;
+              // Offset slightly outward from perpEnd along tick direction so label sits cleanly off the track
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const len = Math.max(1, Math.hypot(dx, dy));
+              const lx = b.x + (dx / len) * 6;
+              const ly = b.y + (dy / len) * 6;
+              const anchor = dx >= -2 ? 'start' : 'end';
+              const text = major ? String(Math.round(cumSec / 60)) : formatSmmTime(cumSec);
+
+              const t = makeEl('text', {
+                x: lx.toFixed(1),
+                y: (ly + 3).toFixed(1),
+                'text-anchor': anchor,
+                'font-family': '"JetBrains Mono", monospace',
+                'font-size': major ? '10' : '8.5',
+                'font-weight': major ? '800' : '700',
+                fill: major ? '#111827' : '#0369a1',
+                stroke: 'rgba(255,255,255,0.94)',
+                'stroke-width': '3.2',
+                'stroke-linejoin': 'round',
+                'paint-order': 'stroke',
+              });
+              t.textContent = text;
+            }
+          }
+        };
+
+        drawLegTicks(ticksL1, 0);
+        drawLegTicks(ticksL2, leg1.durationSec);
+
+        // VNC Spot Heights (rotate accurately while keeping elevation text upright)
         for (const sh of spotHeights) {
           const pt = p(sh.point);
-          const dot = document.createElementNS(ns, 'circle');
-          dot.setAttribute('cx', pt.x.toFixed(1));
-          dot.setAttribute('cy', pt.y.toFixed(1));
-          dot.setAttribute('r', sh.isPeak ? '2.8' : '2.2');
-          dot.setAttribute('fill', sh.isPeak ? '#7c2d12' : '#111827');
-          dot.setAttribute('stroke', '#ffffff');
-          dot.setAttribute('stroke-width', '1.4');
-          svg.appendChild(dot);
-
-          const txt = document.createElementNS(ns, 'text');
-          txt.setAttribute('x', (pt.x + 5).toFixed(1));
-          txt.setAttribute('y', (pt.y + 3).toFixed(1));
-          txt.setAttribute('font-family', '"JetBrains Mono", monospace');
-          txt.setAttribute('font-size', sh.isPeak ? '10' : '9');
-          txt.setAttribute('font-weight', sh.isPeak ? '800' : '700');
-          txt.setAttribute('fill', sh.isPeak ? '#7c2d12' : '#0f172a');
-          txt.setAttribute('stroke', 'rgba(255,255,255,0.94)');
-          txt.setAttribute('stroke-width', '3');
-          txt.setAttribute('stroke-linejoin', 'round');
-          txt.setAttribute('paint-order', 'stroke');
+          makeEl('circle', {
+            cx: pt.x.toFixed(1),
+            cy: pt.y.toFixed(1),
+            r: sh.isPeak ? 2.8 : 2.2,
+            fill: sh.isPeak ? '#7c2d12' : '#111827',
+            stroke: '#ffffff',
+            'stroke-width': 1.4,
+          });
+          const txt = makeEl('text', {
+            x: (pt.x + 5).toFixed(1),
+            y: (pt.y + 3).toFixed(1),
+            'font-family': '"JetBrains Mono", monospace',
+            'font-size': sh.isPeak ? '9.5' : '8.5',
+            'font-weight': sh.isPeak ? '800' : '700',
+            fill: sh.isPeak ? '#7c2d12' : '#0f172a',
+            stroke: 'rgba(255,255,255,0.94)',
+            'stroke-width': '3',
+            'stroke-linejoin': 'round',
+            'paint-order': 'stroke',
+          });
           txt.textContent = String(sh.elevationFt);
-          svg.appendChild(txt);
         }
+
+        // Authentic CT-156 SMM Hollow Waypoint Symbols (underlying features stay visible!)
+        // IP: Hollow Square (18×18)
+        makeEl('rect', {
+          x: (l1s.x - 9).toFixed(1),
+          y: (l1s.y - 9).toFixed(1),
+          width: 18,
+          height: 18,
+          fill: 'none',
+          stroke: 'rgba(255,255,255,0.92)',
+          'stroke-width': 5,
+        });
+        makeEl('rect', {
+          x: (l1s.x - 9).toFixed(1),
+          y: (l1s.y - 9).toFixed(1),
+          width: 18,
+          height: 18,
+          fill: 'none',
+          stroke: '#111827',
+          'stroke-width': 2.4,
+        });
+
+        // TP1: Hollow Circle (r=10)
+        makeEl('circle', {
+          cx: l1e.x.toFixed(1),
+          cy: l1e.y.toFixed(1),
+          r: 10,
+          fill: 'none',
+          stroke: 'rgba(255,255,255,0.92)',
+          'stroke-width': 5,
+        });
+        makeEl('circle', {
+          cx: l1e.x.toFixed(1),
+          cy: l1e.y.toFixed(1),
+          r: 10,
+          fill: 'none',
+          stroke: '#111827',
+          'stroke-width': 2.4,
+        });
+
+        // TP2 / Finish: Hollow Equilateral Triangle (r=12)
+        const triPts = [
+          `${l2e.x.toFixed(1)},${(l2e.y - 12).toFixed(1)}`,
+          `${(l2e.x + 10.4).toFixed(1)},${(l2e.y + 6).toFixed(1)}`,
+          `${(l2e.x - 10.4).toFixed(1)},${(l2e.y + 6).toFixed(1)}`,
+        ].join(' ');
+        makeEl('polygon', {
+          points: triPts,
+          fill: 'none',
+          stroke: 'rgba(255,255,255,0.92)',
+          'stroke-width': 5,
+          'stroke-linejoin': 'round',
+        });
+        makeEl('polygon', {
+          points: triPts,
+          fill: 'none',
+          stroke: '#111827',
+          'stroke-width': 2.4,
+          'stroke-linejoin': 'round',
+        });
+
+        // GS1 & GS2 Checkpoints: crisp cyan-ringed diamonds on track
+        for (const [gsPt, gsLabel] of [
+          [gs1, 'GS1'],
+          [gs2, 'GS2'],
+        ] as const) {
+          const pts = [
+            `${gsPt.x.toFixed(1)},${(gsPt.y - 5.5).toFixed(1)}`,
+            `${(gsPt.x + 5.5).toFixed(1)},${gsPt.y.toFixed(1)}`,
+            `${gsPt.x.toFixed(1)},${(gsPt.y + 5.5).toFixed(1)}`,
+            `${(gsPt.x - 5.5).toFixed(1)},${gsPt.y.toFixed(1)}`,
+          ].join(' ');
+          makeEl('polygon', {
+            points: pts,
+            fill: '#ffffff',
+            stroke: '#0284c7',
+            'stroke-width': 2.2,
+          });
+          const lbl = makeEl('text', {
+            x: (gsPt.x - 9).toFixed(1),
+            y: (gsPt.y + 3).toFixed(1),
+            'text-anchor': 'end',
+            'font-family': '"JetBrains Mono", monospace',
+            'font-size': '8',
+            'font-weight': '800',
+            fill: '#0369a1',
+            stroke: 'rgba(255,255,255,0.94)',
+            'stroke-width': '3',
+            'paint-order': 'stroke',
+          });
+          lbl.textContent = gsLabel;
+        }
+
+        // Authentic 4-Cell CT-156 SMM Dog Boxes (gable roof always points along direction of travel)
+        for (const { leg, box } of dogBoxes) {
+          const sp = p(leg.startPoint);
+          const ep = p(leg.endPoint);
+          const anchor = p(box.anchorPoint);
+          const screenAngleDeg = (Math.atan2(ep.x - sp.x, -(ep.y - sp.y)) * 180) / Math.PI;
+
+          const g = makeEl('g', {
+            'data-dogbox': `leg-${box.legNumber}`,
+            transform: `translate(${anchor.x.toFixed(1)}, ${anchor.y.toFixed(1)}) rotate(${screenAngleDeg.toFixed(1)})`,
+          });
+
+          // Cell geometry centered at x = -25 .. +25 (width 50px)
+          // Row 1: Pointed gable roof pentagon (y: -40 to -12)
+          makeEl('polygon', {
+            points: '0,-40 25,-25 25,-12 -25,-12 -25,-25',
+            fill: 'rgba(255,255,255,0.92)',
+            stroke: '#111827',
+            'stroke-width': 1.5,
+            'stroke-linejoin': 'round',
+          }, g);
+          // Row 2: Heading (y: -12 to +4)
+          makeEl('rect', {
+            x: -25,
+            y: -12,
+            width: 50,
+            height: 16,
+            fill: 'rgba(255,255,255,0.92)',
+            stroke: '#111827',
+            'stroke-width': 1.5,
+          }, g);
+          // Row 3: Ground Speed (y: +4 to +20)
+          makeEl('rect', {
+            x: -25,
+            y: 4,
+            width: 50,
+            height: 16,
+            fill: 'rgba(255,255,255,0.92)',
+            stroke: '#111827',
+            'stroke-width': 1.5,
+          }, g);
+          // Row 4: Red-bordered Fuel Remaining (y: +20 to +38)
+          makeEl('rect', {
+            x: -25,
+            y: 20,
+            width: 50,
+            height: 18,
+            fill: 'rgba(255,255,255,0.95)',
+            stroke: '#dc2626',
+            'stroke-width': 2.2,
+          }, g);
+
+          const addBoxText = (y: number, text: string, fill: string, size = 9.5) => {
+            const tx = makeEl('text', {
+              x: 0,
+              y,
+              'text-anchor': 'middle',
+              'font-family': '"JetBrains Mono", monospace',
+              'font-size': size,
+              'font-weight': '800',
+              fill,
+            }, g);
+            tx.textContent = text;
+          };
+
+          addBoxText(-17, `${String(box.trackDeg).padStart(3, '0')}°`, '#111827', 9.2);
+          addBoxText(-1, `${String(box.headingDeg).padStart(3, '0')}°`, '#111827', 9.2);
+          addBoxText(15.5, String(box.speedKts), '#111827', 9.5);
+          addBoxText(32.5, `${box.fuelRemainingLb} lb`, '#dc2626', 8.8);
+        }
+
+        const svgW = svg.clientWidth || 340;
+        const svgH = svg.clientHeight || 380;
+
+        // Upright Precise MM+SS Turn-Point Time Pills (positioned clear of track & left-side dog boxes)
+        const addCalloutPill = (
+          x: number,
+          y: number,
+          primary: string,
+          sub?: string,
+          subColor = '#475569',
+          borderColor = '#111827',
+          align: 'left' | 'right' | 'center' = 'left',
+          clampInView = false,
+        ) => {
+          const charW = 5.9;
+          const w1 = primary.length * charW + 10;
+          const w2 = sub ? sub.length * 5.0 + 10 : 0;
+          const width = Math.max(w1, w2);
+          const height = sub ? 25 : 15;
+          let rx = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x;
+          let ry = y - height / 2;
+
+          if (clampInView) {
+            rx = Math.max(4, Math.min(Math.max(4, svgW - width - 4), rx));
+            ry = Math.max(26, Math.min(Math.max(26, svgH - height - 22), ry));
+          }
+
+          makeEl('rect', {
+            x: rx.toFixed(1),
+            y: ry.toFixed(1),
+            width: width.toFixed(1),
+            height,
+            rx: 3,
+            fill: 'rgba(255,255,255,0.95)',
+            stroke: borderColor,
+            'stroke-width': 1.5,
+          });
+          const t1 = makeEl('text', {
+            x: (rx + 5).toFixed(1),
+            y: (ry + 10.5).toFixed(1),
+            'font-family': '"JetBrains Mono", monospace',
+            'font-size': '9',
+            'font-weight': '800',
+            fill: '#111827',
+          });
+          t1.textContent = primary;
+          if (sub) {
+            const t2 = makeEl('text', {
+              x: (rx + 5).toFixed(1),
+              y: (ry + 20.5).toFixed(1),
+              'font-family': '"JetBrains Mono", monospace',
+              'font-size': '7.6',
+              'font-weight': '700',
+              fill: subColor,
+            });
+            t2.textContent = sub;
+          }
+        };
+
+        // Helper: unit screen vector pointing perpendicularly RIGHT of a leg's direction of travel
+        const rightNormal = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          return { nx: -dy / len, ny: dx / len };
+        };
+
+        const placePillPerpRight = (
+          pt: { x: number; y: number },
+          n: { nx: number; ny: number },
+          offset: number,
+          primary: string,
+          sub?: string,
+          subColor = '#475569',
+          borderColor = '#111827',
+        ) => {
+          const px = pt.x + n.nx * offset;
+          const py = pt.y + n.ny * offset;
+          const align: 'left' | 'right' | 'center' =
+            n.nx > 0.35 ? 'left' : n.nx < -0.35 ? 'right' : 'center';
+          const inView =
+            pt.x >= -12 && pt.x <= svgW + 12 && pt.y >= -12 && pt.y <= svgH + 12;
+          addCalloutPill(px, py, primary, sub, subColor, borderColor, align, inView);
+        };
+
+        const n1 = rightNormal(l1s, l1e);
+        const n2 = rightNormal(l2s, l2e);
+
+        // IP 00+00 (always opposite the left-side Leg 1 dog box)
+        placePillPerpRight(l1s, n1, 18, 'IP 00+00', leg1.tadFeature.name.slice(0, 14), '#475569', '#111827');
+
+        // TP1 03+00 (+ REV MM+SS if revised on Leg 1)
+        const tp1Rev = activeLegNum === 1 && revisedEtaSec !== null;
+        placePillPerpRight(
+          l1e,
+          n1,
+          18,
+          `TP1 ${formatSmmTime(leg1.durationSec)}`,
+          tp1Rev ? `REV ${formatSmmTime(revisedEtaSec)}` : leg1.turnPoint.name.slice(0, 16),
+          tp1Rev ? '#b45309' : '#475569',
+          tp1Rev ? '#d97706' : '#111827',
+        );
+
+        // TP2 06+00 (+ REV MM+SS if revised on Leg 2, otherwise L2 03+00)
+        const tp2Rev = activeLegNum === 2 && revisedEtaSec !== null;
+        placePillPerpRight(
+          l2e,
+          n2,
+          18,
+          `TP2 ${formatSmmTime(leg1.durationSec + leg2.durationSec)}`,
+          tp2Rev
+            ? `REV ${formatSmmTime(leg1.durationSec + revisedEtaSec)}`
+            : `L2 ${formatSmmTime(leg2.durationSec)} · ${leg2.turnPoint.name.slice(0, 11)}`,
+          tp2Rev ? '#b45309' : '#475569',
+          tp2Rev ? '#d97706' : '#111827',
+        );
       };
 
+      syncOverlayRef.current = syncOverlay;
       map.on('render', syncOverlay);
       map.on('resize', syncOverlay);
       syncOverlay();
@@ -262,6 +552,7 @@ export function VfrMapSheet({
     }
 
     return () => {
+      syncOverlayRef.current = null;
       mapRef.current = null;
       if (map) {
         try {
@@ -280,7 +571,7 @@ export function VfrMapSheet({
     try {
       const activeBounds = getLegBounds(currentLeg.startPoint, currentLeg.endPoint);
       map.fitBounds(activeBounds, {
-        padding: 36,
+        padding: 42,
         bearing: targetBearing,
         duration: 320,
       });
@@ -435,6 +726,14 @@ export function VfrMapSheet({
                 </div>
               )}
 
+              {/* Red CT-156 SMM MSA Badge */}
+              <div
+                id="map-msa-badge"
+                className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-white/90 border border-[#dc2626] text-[#dc2626] font-mono text-[9.5px] font-extrabold tracking-[0.04em] shadow-sm pointer-events-none z-[3]"
+              >
+                MSA {msaFt}
+              </div>
+
               {/* Direction-of-Travel Top Indicator */}
               <div className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#0B0E11]/85 border border-[#334155] text-[#FDE68A] font-mono text-[9px] font-bold tracking-[0.06em] whitespace-nowrap pointer-events-none z-[3]">
                 {orientation === 'track-up'
@@ -458,185 +757,244 @@ export function VfrMapSheet({
                 </div>
               </div>
 
-              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/82 text-[#CBD5E1] font-mono text-[8.5px] pointer-events-none z-[3]">
-                NO GPS DOT · • 1865 = SPOT ELEV (MSL)
+              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/82 text-[#CBD5E1] font-mono text-[8px] sm:text-[8.5px] pointer-events-none z-[3]">
+                NO GPS DOT · • SPOT ELEV · DOG BOX: TRK/HDG/GS/FUEL
               </div>
             </div>
 
-            {/* Clipped Paper Kneeboard Flow Card */}
+            {/* Clipped Paper Kneeboard Flow Card (zero-overflow tabbed layout) */}
             <div
-              className={`overflow-y-auto p-2.5 bg-[#10151B] space-y-2.5 font-mono text-[10.5px] ${
-                mobileTab === 'card' ? 'block' : 'hidden md:block'
+              className={`overflow-hidden p-2.5 bg-[#10151B] flex flex-col gap-2 font-mono text-[10.5px] ${
+                mobileTab === 'card' ? 'flex' : 'hidden md:flex'
               }`}
             >
-            {/* Active Leg Header */}
-            <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5 space-y-1">
-              <div className="flex items-center justify-between text-[#38BDF8] font-bold">
-                <span>LEG {currentLeg.legNumber}</span>
-                <span>
-                  {String(currentLeg.plannedTrackDeg).padStart(3, '0')}° · 12 NM ·{' '}
-                  {formatSimTime(currentLeg.durationSec)}
-                </span>
+              {/* Active Leg Header (Always visible) */}
+              <div className="shrink-0 bg-[#161D26] border border-[#26313E] rounded p-2 space-y-0.5">
+                <div className="flex items-center justify-between text-[#38BDF8] font-bold">
+                  <span>LEG {currentLeg.legNumber}</span>
+                  <span>
+                    {String(currentLeg.plannedTrackDeg).padStart(3, '0')}° · 12 NM ·{' '}
+                    {formatSmmTime(currentLeg.durationSec)}
+                  </span>
+                </div>
+                <div className="text-[#EDF2F7] text-[11px] leading-tight truncate">{currentLeg.name}</div>
+                <div className="text-[10px] text-[#E2E8F0] tabular-nums">
+                  IP <strong>00+00</strong> → TP1 <strong>{formatSmmTime(leg1.durationSec)}</strong> → TP2{' '}
+                  <strong>{formatSmmTime(leg1.durationSec + leg2.durationSec)}</strong>
+                  {snapshot.revisedEtaSec !== null && (
+                    <span className="text-[#FBBF24] font-bold">
+                      {' '}· REV{' '}
+                      {formatSmmTime(
+                        snapshot.legNumber === 1
+                          ? snapshot.revisedEtaSec
+                          : leg1.durationSec + snapshot.revisedEtaSec,
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-[#FCA5A5] tabular-nums">
+                  TP FUEL: <strong>{dogBoxL1.fuelRemainingLb}</strong> /{' '}
+                  <strong>{dogBoxL2.fuelRemainingLb} lb</strong> ·{' '}
+                  <span className="text-[#F87171] font-bold">MSA {msaFt}</span>
+                </div>
+                <div className="text-[10px] text-[#FDE68A] leading-tight">
+                  TERR: {currentLeg.terrainElevation.minFt.toLocaleString()}&apos;–
+                  {currentLeg.terrainElevation.maxFt.toLocaleString()}&apos; (500&apos; ≈{' '}
+                  {(currentLeg.terrainElevation.minFt + 500).toLocaleString()}&apos;–
+                  {(currentLeg.terrainElevation.maxFt + 500).toLocaleString()}&apos;)
+                </div>
+                <div className="text-[9.5px] text-[#94A3B8] truncate">
+                  GS CHK: <strong className="text-[#CBD5E1]">{currentLeg.gsCheckpoint.name}</strong> @{' '}
+                  {formatSmmTime(
+                    (snapshot.legNumber === 1 ? 0 : leg1.durationSec) + currentLeg.gsCheckpoint.splitSec,
+                  )}
+                </div>
               </div>
-              <div className="text-[#EDF2F7] text-xs">{currentLeg.name}</div>
-              <div className="text-[10.5px] text-[#FDE68A]">
-                TERR: {currentLeg.terrainElevation.minFt.toLocaleString()}&apos;–
-                {currentLeg.terrainElevation.maxFt.toLocaleString()}&apos; MSL (500&apos; ≈{' '}
-                {(currentLeg.terrainElevation.minFt + 500).toLocaleString()}&apos;–
-                {(currentLeg.terrainElevation.maxFt + 500).toLocaleString()}&apos;)
-              </div>
-              <div className="text-[10px] text-[#94A3B8]">
-                GS CHK: <strong className="text-[#CBD5E1]">{currentLeg.gsCheckpoint.name}</strong> @{' '}
-                {formatSimTime(currentLeg.gsCheckpoint.splitSec)}
-              </div>
-            </div>
 
-            {/* 5T Checklist */}
-            <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5">
-              <div className="text-[10px] font-bold tracking-[0.1em] text-[#38BDF8] mb-1.5">
-                5T CHECK (TAD: {currentLeg.tadFeature.name})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
+              {/* 3-Section Zero-Overflow Flow Card Tabs */}
+              <div className="shrink-0 grid grid-cols-3 gap-1">
                 {(
                   [
-                    ['time', 'Time'],
-                    ['turn', 'Turn'],
-                    ['track', 'Track/TAD'],
-                    ['throttle', 'Throttle'],
-                    ['talk', 'Talk 126.7'],
-                  ] as Array<[keyof FiveTSubItems, string]>
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    id={`btn-5t-${k}`}
-                    type="button"
-                    onClick={() => onAdvanceFiveT(k)}
-                    className={`px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer ${
-                      snapshot.fiveT[k]
-                        ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
-                        : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
-                    }`}
-                  >
-                    {snapshot.fiveT[k] ? '✓ ' : ''}
-                    {lbl}
-                  </button>
-                ))}
+                    ['fiveT', '5T', snapshot.gates.fiveT.status === 'done'],
+                    [
+                      'tp',
+                      'TP BRIEF',
+                      snapshot.gates.tpBrief.status === 'done' ||
+                        snapshot.gates.tpBrief.status === 'fallback',
+                    ],
+                    ['next', 'NEXT LEG', snapshot.gates.nextLegPrep.status === 'done'],
+                  ] as const
+                ).map(([key, label, done]) => {
+                  const active = cardSection === key;
+                  return (
+                    <button
+                      key={key}
+                      id={`btn-card-tab-${key}`}
+                      type="button"
+                      onClick={() => setCardSection(key)}
+                      className={`px-1.5 py-1 rounded border text-[9.5px] font-bold cursor-pointer flex items-center justify-center gap-1 transition-colors ${
+                        active
+                          ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#E0F2FE]'
+                          : 'bg-[#0B0E11] border-[#26313E] text-[#94A3B8] hover:border-[#475569]'
+                      }`}
+                    >
+                      {done && <Check className="w-2.5 h-2.5 text-[#10B981] shrink-0" />}
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
 
-            {/* TP Brief (Big → Med → Small) */}
-            <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[10px] font-bold tracking-[0.1em] text-[#10B981]">
-                  TP{snapshot.legNumber} BRIEF: {currentLeg.turnPoint.name}
-                </span>
-                <button
-                  id="btn-tp-fallback"
-                  type="button"
-                  disabled={
-                    snapshot.gates.tpBrief.status === 'done' ||
-                    snapshot.gates.tpBrief.status === 'fallback'
-                  }
-                  onClick={() => onAdvanceTp('fallbackBigMed')}
-                  className={`px-2 py-0.5 rounded border text-[9.5px] font-bold cursor-pointer disabled:opacity-40 ${
-                    tpDenial
-                      ? 'bg-[#F59E0B] border-[#FDE68A] text-[#0B0E11] hazard-pulse'
-                      : 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#7DD3FC]'
-                  }`}
-                >
-                  FB: Big+Med
-                </button>
-              </div>
-              <div className="flex flex-col gap-1">
-                <button
-                  id="btn-tp-big"
-                  type="button"
-                  onClick={() => onAdvanceTp('big')}
-                  className={`text-left px-2 py-1 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
-                    snapshot.tpBrief.big
-                      ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
-                      : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
-                  }`}
-                >
-                  {snapshot.tpBrief.big && <Check className="w-3 h-3" />}
-                  <span><strong>BIG:</strong> {currentLeg.turnPoint.big}</span>
-                </button>
-                <button
-                  id="btn-tp-medium"
-                  type="button"
-                  onClick={() => onAdvanceTp('medium')}
-                  className={`text-left px-2 py-1 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
-                    snapshot.tpBrief.medium
-                      ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
-                      : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
-                  }`}
-                >
-                  {snapshot.tpBrief.medium && <Check className="w-3 h-3" />}
-                  <span><strong>MED:</strong> {currentLeg.turnPoint.medium}</span>
-                </button>
-                <button
-                  id="btn-tp-small"
-                  type="button"
-                  onClick={() => onAdvanceTp('small')}
-                  className={`text-left px-2 py-1 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
-                    snapshot.tpBrief.small
-                      ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
-                      : tpDenial
-                        ? 'border-[#EF4444]/60 bg-[#3B1215]/60 text-[#FCA5A5] line-through'
-                        : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
-                  }`}
-                >
-                  {snapshot.tpBrief.small && <Check className="w-3 h-3" />}
-                  <span><strong>SMALL:</strong> {currentLeg.turnPoint.small}</span>
-                </button>
-              </div>
-            </div>
+              {/* Active Tab Panel */}
+              {cardSection === 'fiveT' && (
+                <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
+                  <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5">
+                    <div className="text-[10px] font-bold tracking-[0.08em] text-[#38BDF8] mb-2">
+                      5T CHECK (TAD: {currentLeg.tadFeature.name})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['time', 'Time'],
+                          ['turn', 'Turn'],
+                          ['track', 'Track/TAD'],
+                          ['throttle', 'Throttle'],
+                          ['talk', 'Talk 126.7'],
+                        ] as Array<[keyof FiveTSubItems, string]>
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          id={`btn-5t-${k}`}
+                          type="button"
+                          onClick={() => onAdvanceFiveT(k)}
+                          className={`px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer ${
+                            snapshot.fiveT[k]
+                              ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
+                              : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
+                          }`}
+                        >
+                          {snapshot.fiveT[k] ? '✓ ' : ''}
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-[#0B0E11] border border-[#26313E] rounded p-2 text-[9.5px] font-sans text-[#94A3B8] leading-snug">
+                    <strong className="font-mono text-[#CBD5E1]">500&apos; VISUAL:</strong>{' '}
+                    High = tiny cars/no windows · Target = cows (no legs), windows · Low = cow legs, fast rush.
+                  </div>
+                </div>
+              )}
 
-            {/* Next Leg Prep */}
-            <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5">
-              <div className="text-[10px] font-bold tracking-[0.1em] text-[#F59E0B] mb-1.5">
-                NEXT LEG PREP (AVOID LEG 2 15s LOCK)
-              </div>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {(
-                  [
-                    ['nextTrack', snapshot.legNumber === 1 ? `Track ${String(leg2.plannedTrackDeg).padStart(3, '0')}°` : 'Egress'],
-                    ['nextSpeed', 'Speed 240 kt'],
-                    ['nextThreats', 'Threats'],
-                  ] as Array<[keyof NextLegSubItems, string]>
-                ).map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    id={`btn-next-${k}`}
-                    type="button"
-                    onClick={() => onAdvanceNextLeg(k)}
-                    className={`px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer ${
-                      snapshot.nextLegPrep[k]
-                        ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
-                        : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
-                    }`}
-                  >
-                    {snapshot.nextLegPrep[k] ? '✓ ' : ''}
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-              <ul className="space-y-1 text-[10.5px] font-sans text-[#CBD5E1]">
-                {currentLeg.nextLegThreats.map((thr, i) => (
-                  <li key={i} className="flex items-start gap-1.5">
-                    <AlertTriangle className="w-3 h-3 text-[#F59E0B] shrink-0 mt-0.5" />
-                    <span>{thr}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+              {cardSection === 'tp' && (
+                <div className="bg-[#161D26] border border-[#26313E] rounded p-2.5">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10px] font-bold tracking-[0.08em] text-[#10B981] truncate pr-1">
+                      TP{snapshot.legNumber}: {currentLeg.turnPoint.name}
+                    </span>
+                    <button
+                      id="btn-tp-fallback"
+                      type="button"
+                      disabled={
+                        snapshot.gates.tpBrief.status === 'done' ||
+                        snapshot.gates.tpBrief.status === 'fallback'
+                      }
+                      onClick={() => onAdvanceTp('fallbackBigMed')}
+                      className={`px-2 py-0.5 rounded border text-[9px] font-bold cursor-pointer disabled:opacity-40 shrink-0 ${
+                        tpDenial
+                          ? 'bg-[#F59E0B] border-[#FDE68A] text-[#0B0E11] hazard-pulse'
+                          : 'border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#7DD3FC]'
+                      }`}
+                    >
+                      FB: Big+Med
+                    </button>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      id="btn-tp-big"
+                      type="button"
+                      onClick={() => onAdvanceTp('big')}
+                      className={`text-left px-2 py-1.5 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
+                        snapshot.tpBrief.big
+                          ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
+                          : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {snapshot.tpBrief.big && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate"><strong>BIG:</strong> {currentLeg.turnPoint.big}</span>
+                    </button>
+                    <button
+                      id="btn-tp-medium"
+                      type="button"
+                      onClick={() => onAdvanceTp('medium')}
+                      className={`text-left px-2 py-1.5 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
+                        snapshot.tpBrief.medium
+                          ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
+                          : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {snapshot.tpBrief.medium && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate"><strong>MED:</strong> {currentLeg.turnPoint.medium}</span>
+                    </button>
+                    <button
+                      id="btn-tp-small"
+                      type="button"
+                      onClick={() => onAdvanceTp('small')}
+                      className={`text-left px-2 py-1.5 rounded border text-[10.5px] cursor-pointer flex items-center gap-1.5 ${
+                        snapshot.tpBrief.small
+                          ? 'border-[#10B981] bg-[#10B981]/15 text-[#6EE7B7]'
+                          : tpDenial
+                            ? 'border-[#EF4444]/60 bg-[#3B1215]/60 text-[#FCA5A5] line-through'
+                            : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {snapshot.tpBrief.small && <Check className="w-3 h-3 shrink-0" />}
+                      <span className="truncate"><strong>SMALL:</strong> {currentLeg.turnPoint.small}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {/* 500' AGL Visual Sight Picture Reminder */}
-            <div className="bg-[#0B0E11] border border-[#26313E] rounded p-2 text-[10px] font-sans text-[#94A3B8] leading-snug">
-              <strong className="font-mono text-[#CBD5E1]">500&apos; VISUAL:</strong>{' '}
-              High = tiny cars/dots, no windows · Target = cows (no legs), windows resolve · Low = cow legs, framed panes, fast ground rush.
+              {cardSection === 'next' && (
+                <div className="bg-[#161D26] border border-[#26313E] rounded p-2">
+                  <div className="text-[9.5px] font-bold tracking-[0.06em] text-[#F59E0B] mb-1.5 truncate">
+                    NEXT LEG PREP (NO 15s LOCK)
+                  </div>
+                  <div className="flex flex-wrap gap-1 mb-1.5">
+                    {(
+                      [
+                        ['nextTrack', snapshot.legNumber === 1 ? `Track ${String(leg2.plannedTrackDeg).padStart(3, '0')}°` : 'Egress'],
+                        ['nextSpeed', 'Speed 240 kt'],
+                        ['nextThreats', 'Threats'],
+                      ] as Array<[keyof NextLegSubItems, string]>
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        id={`btn-next-${k}`}
+                        type="button"
+                        onClick={() => onAdvanceNextLeg(k)}
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                          snapshot.nextLegPrep[k]
+                            ? 'border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7]'
+                            : 'border-[#334155] bg-[#0B0E11] text-[#CBD5E1]'
+                        }`}
+                      >
+                        {snapshot.nextLegPrep[k] ? '✓ ' : ''}
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <ul className="space-y-1 text-[9.5px] font-sans text-[#CBD5E1] leading-tight">
+                    {currentLeg.nextLegThreats.map((thr, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <AlertTriangle className="w-3 h-3 text-[#F59E0B] shrink-0 mt-0.5" />
+                        <span>{thr}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
-          </div>
           </div>
         )}
       </div>

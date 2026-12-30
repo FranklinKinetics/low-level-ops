@@ -607,3 +607,50 @@ export function buildLegSpotHeights(leg: LegPlan): SpotHeight[] {
   const maxElev = Math.max(...items.map((s) => s.elevationFt));
   return items.map((s) => (s.elevationFt === maxElev ? { ...s, isPeak: true } : s));
 }
+
+export interface LegDogBox {
+  legNumber: 1 | 2;
+  anchorPoint: GeoPoint;
+  trackDeg: number;
+  headingDeg: number;
+  speedKts: number;
+  fuelRemainingLb: number;
+  plannedTpCumSec: number;
+  legDurationSec: number;
+}
+
+const START_FUEL_LB = 1840;
+const FUEL_BURN_LB_PER_SEC = 0.45;
+
+/** Build CT-156 SMM 4-cell dog box positioned in the open left-side pocket of a leg. */
+export function buildLegDogBox(
+  leg: LegPlan,
+  legIndex: 0 | 1,
+  prevLegsDurationSec: number,
+): LegDogBox {
+  const alongPt = destinationPoint(leg.startPoint, leg.plannedTrackDeg, 3.6);
+  const perpLeft = (leg.plannedTrackDeg + 270) % 360;
+  const anchorPoint = destinationPoint(alongPt, perpLeft, 2.1);
+  const plannedTpCumSec = prevLegsDurationSec + leg.durationSec;
+  const rawFuel = START_FUEL_LB - FUEL_BURN_LB_PER_SEC * plannedTpCumSec;
+  const fuelRemainingLb = Math.round(rawFuel / 5) * 5;
+
+  return {
+    legNumber: (legIndex + 1) as 1 | 2,
+    anchorPoint,
+    trackDeg: leg.plannedTrackDeg,
+    headingDeg: leg.plannedTrackDeg,
+    speedKts: leg.targetGsKts,
+    fuelRemainingLb,
+    plannedTpCumSec,
+    legDurationSec: leg.durationSec,
+  };
+}
+
+/** Route Minimum Safe Altitude (ft MSL): max terrain elevation + 1000' rounded up to nearest 100'. */
+export function computeRouteMsaFt(route: RouteTemplate): number {
+  const maxTerrainFt = Math.max(
+    ...route.legs.map((l) => l.terrainElevation.maxFt),
+  );
+  return Math.ceil((maxTerrainFt + 1000) / 100) * 100;
+}

@@ -800,6 +800,7 @@ export function HarvardPanel({
   const mobileZoomActive = fz === 'comms' || fz === 'flight' || fz === 'systems';
 
   return (
+    <>
     <section
       aria-label="CT-156 Harvard II Freelook Cockpit"
       className="freelook-cockpit-shell absolute bottom-0 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none select-none safe-pb"
@@ -921,7 +922,7 @@ export function HarvardPanel({
         <div className="cockpit-sill-stripes absolute -left-[6px] sm:-left-[10px] bottom-2 w-[6px] sm:w-[8px] h-10 opacity-80 rounded-r-[1px]" />
         <div className="cockpit-sill-stripes absolute -right-[6px] sm:-right-[10px] bottom-2 w-[6px] sm:w-[8px] h-10 opacity-80 rounded-l-[1px]" />
 
-        <div className="harvard-panel-plate rounded-t-md">
+        <div className="harvard-panel-plate rounded-t-md overflow-hidden">
           {/* Full Real 3-Column × 3-Row CT-156 Panel on ALL Viewports (Desktop, Landscape & Portrait Phone!) */}
           <div className="grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.58fr)_minmax(0,1.05fr)] gap-1 sm:gap-1.5 lg:gap-2 p-1 sm:p-1.5 lg:p-2">
             {renderCommsCluster(false)}
@@ -931,31 +932,92 @@ export function HarvardPanel({
         </div>
       </div>
 
-      {/* Mobile Portrait Tap-to-Zoom Focus Lens (< md only) for effortless thumb interaction */}
-      {mobileZoomActive && (
-        <div className="md:hidden pointer-events-auto absolute inset-x-1.5 bottom-1.5 z-30 rounded-lg border-2 border-[#38BDF8] bg-[#2a3b49]/96 p-2 shadow-2xl">
-          <div className="flex items-center justify-between mb-1.5 font-mono text-[10px]">
-            <span className="text-[#edf2f7] font-bold tracking-[0.08em]">
-              {fz === 'flight'
-                ? 'PRIMARY FLIGHT / HAAL'
-                : fz === 'comms'
-                  ? 'CLOCK / RADIO / GPS'
-                  : 'ENGINE & FUEL'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onFocusZone('outside')}
-              className="px-2 py-0.5 rounded bg-[#10b981]/25 border border-[#10b981] text-[#6ee7b7] font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <Eye className="w-3 h-3" />
-              EYES OUT
-            </button>
-          </div>
-          {fz === 'comms' && renderCommsCluster(true)}
-          {fz === 'flight' && renderFlightCluster(true)}
-          {fz === 'systems' && renderSystemsCluster(true)}
-        </div>
-      )}
+      {/* Lower Cockpit Pedestal & Twin Curved Footwell Cutouts (matches Screenshot_20261229-181022.png) */}
+      <svg
+        viewBox="0 0 900 74"
+        className="w-full h-auto block pointer-events-none freelook-footwell-svg"
+      >
+        {/* Dark lower skirt extending slightly out to merge with cockpit side tub */}
+        <path
+          d="M 0,0 L 900,0 L 900,74 L 0,74 Z"
+          fill="#11151b"
+        />
+        {/* Subtle bottom trim bevel */}
+        <line x1="0" y1="2" x2="900" y2="2" stroke="#252e39" strokeWidth="2" />
+
+        {/* Left recessed arched rudder-pedal footwell cutout */}
+        <path
+          d="M 105,74 L 105,36 Q 112,12 215,10 Q 320,12 328,36 L 328,74 Z"
+          fill="#2d3033"
+          stroke="#090c10"
+          strokeWidth="3"
+        />
+        <path
+          d="M 122,74 L 122,42 Q 130,20 216,18 Q 304,20 312,42 L 312,74 Z"
+          fill="#3f4144"
+          opacity="0.72"
+        />
+        <path
+          d="M 145,74 L 145,48 Q 156,30 216,28 Q 278,30 288,48 L 288,74 Z"
+          fill="#1a1d21"
+          opacity="0.75"
+        />
+
+        {/* Right recessed arched rudder-pedal footwell cutout */}
+        <path
+          d="M 572,74 L 572,36 Q 580,12 685,10 Q 788,12 795,36 L 795,74 Z"
+          fill="#2d3033"
+          stroke="#090c10"
+          strokeWidth="3"
+        />
+        <path
+          d="M 588,74 L 588,42 Q 596,20 684,18 Q 770,20 778,42 L 778,74 Z"
+          fill="#3f4144"
+          opacity="0.72"
+        />
+        <path
+          d="M 612,74 L 612,48 Q 622,30 684,28 Q 744,30 755,48 L 755,74 Z"
+          fill="#1a1d21"
+          opacity="0.75"
+        />
+
+        {/* Centered control-column pedestal housing between footwells */}
+        <path
+          d="M 380,74 L 392,16 Q 450,8 508,16 L 520,74 Z"
+          fill="#1c222a"
+          stroke="#0a0d11"
+          strokeWidth="2.5"
+        />
+        <rect x="422" y="28" width="56" height="46" rx="4" fill="#13171d" stroke="#2c3540" strokeWidth="1.5" />
+        <line x1="450" y1="30" x2="450" y2="74" stroke="#252e38" strokeWidth="2" />
+      </svg>
     </section>
+
+    {/* Mobile Portrait Tap-to-Zoom Focus Lens (< md only) — sibling outside transform so fixed spans full phone width */}
+    {mobileZoomActive && (
+      <div className="md:hidden pointer-events-auto fixed inset-x-2 bottom-2 z-30 rounded-lg border-2 border-[#38BDF8] bg-[#2a3b49]/96 p-2 shadow-2xl">
+        <div className="flex items-center justify-between mb-1.5 font-mono text-[10px]">
+          <span className="text-[#edf2f7] font-bold tracking-[0.08em]">
+            {fz === 'flight'
+              ? 'PRIMARY FLIGHT / HAAL'
+              : fz === 'comms'
+                ? 'CLOCK / RADIO / GPS'
+                : 'ENGINE & FUEL'}
+          </span>
+          <button
+            type="button"
+            onClick={() => onFocusZone('outside')}
+            className="px-2 py-0.5 rounded bg-[#10b981]/25 border border-[#10b981] text-[#6ee7b7] font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <Eye className="w-3 h-3" />
+            EYES OUT
+          </button>
+        </div>
+        {fz === 'comms' && renderCommsCluster(true)}
+        {fz === 'flight' && renderFlightCluster(true)}
+        {fz === 'systems' && renderSystemsCluster(true)}
+      </div>
+    )}
+    </>
   );
 }

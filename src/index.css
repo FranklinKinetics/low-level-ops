@@ -59,33 +59,39 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
-/* Compact scaling for portrait phones, desktop, and short landscape phones */
+/* Compact scaling inside circular canopy bow for portrait phones, desktop, and short landscape phones */
 .freelook-cockpit-shell {
-  width: 100%;
-  max-width: 440px;
+  width: 78%;
+  max-width: 340px;
 }
 @media (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(86%, 760px);
-    max-width: 760px;
+    width: min(68%, 620px);
+    max-width: 620px;
   }
 }
 @media (min-width: 768px) {
   .freelook-cockpit-shell {
-    width: min(70%, 760px);
+    width: min(60%, 660px);
+    max-width: 660px;
   }
 }
 @media (min-width: 1024px) {
   .freelook-cockpit-shell {
-    width: min(64%, 760px);
+    width: min(55%, 680px);
+    max-width: 680px;
   }
 }
 @media (max-height: 460px) and (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(58%, 470px);
+    width: min(50%, 430px);
+    max-width: 430px;
   }
   .freelook-shroud-svg {
-    max-height: 82px;
+    max-height: 74px;
+  }
+  .freelook-footwell-svg {
+    display: none;
   }
   .freelook-dial {
     max-width: 34px;

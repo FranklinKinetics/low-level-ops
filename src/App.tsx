@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RadioAudio } from './audio/RadioAudio';
 import { parseVoiceCommand, VoicePTTController } from './audio/VoicePTT';
+import { CockpitCanopySurround } from './components/CockpitCanopySurround';
 import { DebriefScreen } from './components/DebriefScreen';
 import { FlightControls } from './components/FlightControls';
 import { HarvardPanel } from './components/HarvardPanel';
@@ -372,13 +373,16 @@ export default function App() {
 
       {/* Full-viewport CT-156 Harvard II Cockpit Stage */}
       <div className="flex-1 min-h-0 relative overflow-hidden">
-        {/* Layer 1: Full-viewport Satellite 3D Windscreen + Open Bubble Canopy */}
+        {/* Layer 1: Full-viewport 6-DOF WebGL Satellite 3D Windscreen */}
         <Windscreen3D
           engine={engine}
           snapshot={snap}
           onAcknowledgeHazard={(id) => engine.acknowledgeHazard(id)}
           onReturnOutside={() => engine.setFocusZone('outside')}
         />
+
+        {/* Layer 1b: Full-Surround Circular Grey CT-156 Canopy Bow, Mirrors & Side Tub Walls */}
+        <CockpitCanopySurround />
 
         {/* Layer 2: Centered Tapered Harvard II Instrument Panel (flanked by open prairie on md+) */}
         <HarvardPanel

@@ -83,15 +83,18 @@ export function TopBar({
             type="button"
             onClick={onReturnOutside}
             title="Click or press ESC to snap eyes back outside"
-            className={`px-2 py-0.5 rounded border font-mono text-[9.5px] sm:text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 tabular-nums ${
+            className={`px-1.5 sm:px-2 py-0.5 rounded border font-mono text-[9px] sm:text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0 tabular-nums whitespace-nowrap ${
               tunneling
                 ? 'bg-[#3B1215] border-[#EF4444] text-[#FCA5A5] critical-strobe'
                 : 'bg-[#2B1F0A] border-[#F59E0B] text-[#FDE68A]'
             }`}
           >
             <Eye className="w-3 h-3 shrink-0" />
-            <span>
+            <span className="hidden sm:inline">
               EYES: {focusZone.toUpperCase()} · {headsDownDurationSec.toFixed(1)}s
+            </span>
+            <span className="sm:hidden">
+              {focusZone.toUpperCase().slice(0, 3)} {headsDownDurationSec.toFixed(0)}s
             </span>
           </button>
         )}

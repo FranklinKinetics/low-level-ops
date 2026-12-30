@@ -59,28 +59,33 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
-/* Compact scaling for short landscape phones (e.g., 844x390) */
+/* Compact scaling for portrait phones, desktop, and short landscape phones */
 .freelook-cockpit-shell {
-  width: min(98%, 860px);
+  width: 100%;
+  max-width: 440px;
 }
 @media (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(88%, 860px);
+    width: min(86%, 760px);
+    max-width: 760px;
   }
 }
 @media (min-width: 768px) {
   .freelook-cockpit-shell {
-    width: min(72%, 860px);
+    width: min(70%, 760px);
   }
 }
 @media (min-width: 1024px) {
   .freelook-cockpit-shell {
-    width: min(62%, 720px);
+    width: min(64%, 760px);
   }
 }
 @media (max-height: 460px) and (min-width: 640px) {
   .freelook-cockpit-shell {
-    width: min(56%, 460px);
+    width: min(58%, 470px);
+  }
+  .freelook-shroud-svg {
+    max-height: 82px;
   }
   .freelook-dial {
     max-width: 34px;
@@ -90,6 +95,16 @@
     max-width: 44px;
     max-height: 44px;
   }
+}
+
+.cockpit-sill-stripes {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #d4a72c 0px,
+    #d4a72c 4px,
+    #11151b 4px,
+    #11151b 8px
+  );
 }
 
 .harvard-bezel {
@@ -106,7 +121,7 @@
 }
 
 .gaze-fuzzy {
-  filter: blur(4.8px) brightness(0.82) saturate(0.88);
+  filter: blur(3.8px) brightness(0.86) saturate(0.92);
 }
 
 .gaze-sharp {

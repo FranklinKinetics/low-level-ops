@@ -137,7 +137,7 @@ export function Windscreen3D({
           canvas.height = h * dpr;
         }
 
-        const lookDownDeg = h < 440 ? 10.5 : 7.0;
+        const lookDownDeg = h < 440 ? 13.0 : 11.0;
         const basis: CameraBasis = buildCameraBasis({
           headingDeg: smoothHdgRef.current,
           pitchDeg: smoothPitchRef.current,
@@ -472,7 +472,9 @@ export function Windscreen3D({
       {snapshot.alertBanner && !criticalAlt && (
         <div
           id="sim-alert-banner"
-          className={`absolute top-3 left-1/2 -translate-x-1/2 max-w-[92%] sm:max-w-[56%] truncate px-3 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold border pointer-events-none z-20 ${
+          className={`absolute ${
+            snapshot.radioBanner ? 'top-16' : 'top-3'
+          } left-1/2 -translate-x-1/2 max-w-[92%] sm:max-w-[56%] truncate px-3 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold border pointer-events-none z-20 ${
             snapshot.alertBanner.severity === 'critical'
               ? 'bg-[#3B1215]/92 border-[#EF4444] text-[#FCA5A5]'
               : snapshot.alertBanner.severity === 'caution'

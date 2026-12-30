@@ -1,4 +1,4 @@
-import { Check, Eye, Lock, Map, Radio, Zap } from 'lucide-react';
+import { Check, Eye, Radio, Zap } from 'lucide-react';
 import { angleDiffDeg, formatSimTime } from '../engine/ScoringEngine';
 import type { FocusZone, GaugeKey, RadioAction, SimSnapshot } from '../engine/types';
 
@@ -13,6 +13,8 @@ interface HarvardPanelProps {
   onRespondRadio: (action: Exclude<RadioAction, 'none'>) => void;
 }
 
+const DIAL_TICKS = [-135, -108, -81, -54, -27, 0, 27, 54, 81, 108, 135];
+
 function AnalogDial({
   label,
   value,
@@ -25,7 +27,9 @@ function AnalogDial({
   checked = false,
   onClick,
   id,
-  sizeClass = 'max-w-[60px] max-h-[60px]',
+  sizeClass = 'max-w-[58px] max-h-[58px]',
+  ticks = false,
+  mini = false,
 }: {
   label: string;
   value: number;
@@ -39,6 +43,8 @@ function AnalogDial({
   onClick?: () => void;
   id?: string;
   sizeClass?: string;
+  ticks?: boolean;
+  mini?: boolean;
 }) {
   const frac = Math.max(0, Math.min(1, (value - min) / Math.max(1, max - min)));
   const angleDeg = -135 + frac * 270;
@@ -51,46 +57,81 @@ function AnalogDial({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       className={`harvard-bezel rounded-md p-0.5 flex flex-col items-center justify-center relative select-none aspect-square ${
-        onClick ? 'cursor-pointer hover:border-[#38BDF8]' : ''
-      } ${checked ? 'ring-1 ring-[#10B981]/85' : caution ? 'ring-1 ring-[#F59E0B]' : ''}`}
+        mini ? 'w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0' : ''
+      } ${onClick ? 'cursor-pointer hover:border-[#38BDF8]' : ''} ${
+        checked ? 'ring-1 ring-[#10B981]/85' : caution ? 'ring-1 ring-[#F59E0B]' : ''
+      }`}
     >
-      <svg viewBox="0 0 64 64" className={`w-full h-full freelook-dial ${sizeClass}`}>
-        <circle cx="32" cy="32" r="28" fill="#0b0f13" stroke="#334155" strokeWidth="1.5" />
+      <svg viewBox="0 0 64 64" className={`w-full h-full freelook-dial ${mini ? '' : sizeClass}`}>
+        <circle cx="32" cy="32" r="28.5" fill="#0a0e12" stroke="#334155" strokeWidth="1.5" />
         <path
           d="M 13.6 50.4 A 26 26 0 1 1 50.4 50.4"
           fill="none"
           stroke="#1e293b"
-          strokeWidth="3.5"
+          strokeWidth={mini ? '4' : '3.2'}
           strokeLinecap="round"
         />
         <path
           d="M 13.6 50.4 A 26 26 0 1 1 50.4 50.4"
           fill="none"
           stroke={stroke}
-          strokeWidth="3.2"
+          strokeWidth={mini ? '4' : '3.2'}
           strokeLinecap="round"
           strokeDasharray={`${(frac * 122).toFixed(1)} 140`}
         />
-        <text x="32" y="19" fill="#94a3b8" fontSize="6.5" fontFamily="JetBrains Mono, monospace" textAnchor="middle" fontWeight="700">
-          {label}
-        </text>
+        {ticks &&
+          DIAL_TICKS.map((deg, idx) => (
+            <line
+              key={deg}
+              x1="32"
+              y1="6"
+              x2="32"
+              y2={idx % 2 === 0 ? '11.5' : '9.5'}
+              stroke="#e2e8f0"
+              strokeWidth={idx % 2 === 0 ? '1.3' : '0.9'}
+              transform={`rotate(${deg} 32 32)`}
+              opacity="0.82"
+            />
+          ))}
+        {!mini && (
+          <text
+            x="32"
+            y="20"
+            fill="#94a3b8"
+            fontSize="6.5"
+            fontFamily="JetBrains Mono, monospace"
+            textAnchor="middle"
+            fontWeight="700"
+          >
+            {label}
+          </text>
+        )}
         <g transform={`rotate(${angleDeg.toFixed(1)} 32 32)`}>
-          <line x1="32" y1="32" x2="32" y2="10" stroke="#edf2f7" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="32" y1="32" x2="32" y2="10" stroke="#edf2f7" strokeWidth="2.4" strokeLinecap="round" />
         </g>
         <circle cx="32" cy="32" r="3" fill="#cbd5e1" />
-        <text
-          x="32"
-          y="46"
-          fill={caution ? '#fcd34d' : '#edf2f7'}
-          fontSize="9"
-          fontFamily="JetBrains Mono, monospace"
-          fontWeight="700"
-          textAnchor="middle"
-        >
-          {displayText}
-        </text>
-        {subText && (
-          <text x="32" y="55" fill="#64748b" fontSize="5.5" fontFamily="JetBrains Mono, monospace" textAnchor="middle">
+        {!mini && (
+          <text
+            x="32"
+            y="46"
+            fill={caution ? '#fcd34d' : '#edf2f7'}
+            fontSize="9.2"
+            fontFamily="JetBrains Mono, monospace"
+            fontWeight="700"
+            textAnchor="middle"
+          >
+            {displayText}
+          </text>
+        )}
+        {!mini && subText && (
+          <text
+            x="32"
+            y="55"
+            fill="#64748b"
+            fontSize="5.4"
+            fontFamily="JetBrains Mono, monospace"
+            textAnchor="middle"
+          >
             {subText}
           </text>
         )}
@@ -108,17 +149,19 @@ function EadiGauge({
   pitchDeg,
   bankDeg,
   mini = false,
+  idSuffix = '',
 }: {
   pitchDeg: number;
   bankDeg: number;
   mini?: boolean;
+  idSuffix?: string;
 }) {
   const pitchPx = Math.max(-18, Math.min(18, pitchDeg * 1.8));
-  const clipId = mini ? 'stby-eadi-clip' : 'eadi-clip';
+  const clipId = `${mini ? 'stby-eadi-clip' : 'eadi-clip'}${idSuffix}`;
   return (
     <div
-      className={`harvard-bezel rounded-md p-0.5 flex items-center justify-center ${
-        mini ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0' : 'aspect-square'
+      className={`harvard-bezel p-0.5 flex items-center justify-center ${
+        mini ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0' : 'rounded-md aspect-square'
       }`}
     >
       <svg
@@ -160,7 +203,15 @@ function EadiGauge({
           <circle cx="40" cy="40" r={mini ? '2.6' : '2'} fill="#fbbf24" />
         </g>
         {!mini && (
-          <text x="40" y="13" fill="#e2e8f0" fontSize="6" fontFamily="JetBrains Mono, monospace" textAnchor="middle" fontWeight="700">
+          <text
+            x="40"
+            y="13"
+            fill="#e2e8f0"
+            fontSize="6"
+            fontFamily="JetBrains Mono, monospace"
+            textAnchor="middle"
+            fontWeight="700"
+          >
             EADI
           </text>
         )}
@@ -244,26 +295,38 @@ function EhsiGauge({
   );
 }
 
-/** Vertical green Torque / Np tape bar matching the left side of the CT-156 EHSI stack. */
-function TorqueTapeBar({ torquePct }: { torquePct: number }) {
-  const pct = Math.max(0, Math.min(100, torquePct));
-  return (
-    <div className="harvard-bezel rounded-md p-1 flex flex-col items-center justify-between h-full min-h-[44px] w-full max-w-[54px] mx-auto">
-      <span className="font-mono text-[6.5px] lg:text-[7.5px] font-bold text-[#94a3b8] leading-none">
-        TQ%
+/** Dual vertical segmented green LED engine columns (TQ + NP) flanking the left of the CT-156 EHSI. */
+function DualEngineLedColumns({ torquePct, iasKts }: { torquePct: number; iasKts: number }) {
+  const segCount = 10;
+  const tqLit = Math.round((Math.max(0, Math.min(100, torquePct)) / 100) * segCount);
+  const npPct = Math.max(40, Math.min(100, 62 + (iasKts - 200) * 0.42));
+  const npLit = Math.round((npPct / 100) * segCount);
+
+  const renderCol = (label: string, lit: number) => (
+    <div className="flex flex-col items-center gap-[1.5px] h-full min-h-[38px] justify-between flex-1">
+      <span className="font-mono text-[6px] sm:text-[7px] font-bold text-[#94a3b8] leading-none">
+        {label}
       </span>
-      <div className="flex-1 w-3.5 my-0.5 rounded-sm bg-[#090d11] border border-[#334155] relative overflow-hidden min-h-[26px]">
-        <div
-          className={`absolute inset-x-0 bottom-0 transition-all duration-150 ${
-            pct > 92 ? 'bg-[#ef4444]' : pct > 80 ? 'bg-[#f59e0b]' : 'bg-[#10b981]'
-          }`}
-          style={{ height: `${pct}%` }}
-        />
-        <div className="absolute inset-x-0 h-px bg-[#fde68a]/80" style={{ bottom: '62%' }} />
+      <div className="flex flex-col-reverse gap-[1.5px] flex-1 justify-start w-full max-w-[10px]">
+        {Array.from({ length: segCount }, (_, i) => {
+          const on = i < lit;
+          const color =
+            i >= 9 ? 'bg-[#ef4444]' : i >= 8 ? 'bg-[#f59e0b]' : 'bg-[#22c55e]';
+          return (
+            <div
+              key={i}
+              className={`h-[3px] w-full rounded-[1px] ${on ? color : 'bg-[#121920]'}`}
+            />
+          );
+        })}
       </div>
-      <span className="font-mono text-[8px] font-bold text-[#6ee7b7] tabular-nums leading-none">
-        {Math.round(pct)}
-      </span>
+    </div>
+  );
+
+  return (
+    <div className="harvard-bezel rounded-md px-1 py-1 flex items-center justify-center gap-1.5 h-full w-full max-w-[58px] mx-auto">
+      {renderCol('TQ', tqLit)}
+      {renderCol('NP', npLit)}
     </div>
   );
 }
@@ -293,7 +356,6 @@ export function HarvardPanel({
   const gsDone =
     snapshot.gates.gsCheck.status === 'done' ||
     snapshot.gates.gsCheck.status === 'fallback';
-  const kneeboardLocked = snapshot.kneeboardLockedRemainingSec > 0;
 
   // AoA indexer cues based on airspeed deviation from 240 kt
   const aoaFast = snapshot.iasKts > 250;
@@ -306,7 +368,9 @@ export function HarvardPanel({
       : 180;
 
   const clusterBlurClass = (zone: FocusZone) =>
-    fz === zone ? 'gaze-sharp ring-2 ring-[#38BDF8]/85 z-10' : 'gaze-fuzzy hover:brightness-95 cursor-pointer';
+    fz === zone
+      ? 'gaze-sharp ring-2 ring-[#38BDF8]/85 z-10'
+      : 'gaze-fuzzy hover:brightness-95 cursor-pointer';
 
   const handleClusterClick = (zone: FocusZone) => {
     if (fz !== zone) {
@@ -315,24 +379,32 @@ export function HarvardPanel({
   };
 
   // ── Left Wing: Davtron M850 → Amber GPS/FMS → VHF 126.70 ──────────────
-  const renderCommsCluster = (compact = false) => (
+  const renderCommsCluster = (zoom = false) => (
     <div
-      id={compact ? 'mobile-cluster-comms' : 'cluster-comms'}
-      onClick={() => handleClusterClick('comms')}
+      id={zoom ? 'mobile-zoom-comms' : 'cluster-comms'}
+      onClick={() => !zoom && handleClusterClick('comms')}
       className={`relative rounded-md p-1 flex flex-col justify-between gap-1 gaze-transition bg-[#5b7487]/65 border border-[#24303a] min-w-0 ${
-        compact ? 'gaze-sharp w-full' : clusterBlurClass('comms')
+        zoom ? 'gaze-sharp w-full' : clusterBlurClass('comms')
       }`}
     >
-      {/* Davtron M850 Chronometer */}
-      <div className="harvard-bezel rounded px-1.5 py-1 flex items-center justify-between gap-1.5">
+      {/* Davtron M850 Chronometer + miniature annunciators */}
+      <div className="harvard-bezel rounded px-1.5 py-1 flex items-center justify-between gap-1">
         <div className="min-w-0">
-          <div className="font-mono text-[7.5px] tracking-[0.1em] text-[#94a3b8] truncate">DAVTRON M850</div>
-          <div id="readout-timer" className="font-mono text-sm lg:text-base font-bold text-[#a7f3d0] tabular-nums leading-none">
+          <div className="flex items-center gap-1">
+            <span className="font-mono text-[6.5px] sm:text-[7.5px] tracking-[0.08em] text-[#94a3b8] truncate">
+              M850
+            </span>
+            <span className={`w-1.5 h-1.5 rounded-full ${snapshot.gates.hack.status === 'done' ? 'bg-[#10b981]' : 'bg-[#f59e0b]'}`} />
+          </div>
+          <div
+            id={zoom ? undefined : 'readout-timer'}
+            className="font-mono text-[11px] sm:text-sm lg:text-base font-bold text-[#a7f3d0] tabular-nums leading-none"
+          >
             {formatSimTime(snapshot.legSimTime)}
           </div>
         </div>
         <button
-          id="btn-davtron-hack"
+          id={zoom ? undefined : 'btn-davtron-hack'}
           type="button"
           disabled={snapshot.gates.hack.status === 'done'}
           onClick={(e) => {
@@ -340,442 +412,491 @@ export function HarvardPanel({
             if (fz !== 'comms') onFocusZone('comms');
             onTriggerHack();
           }}
-          className={`px-1.5 py-1 rounded font-mono text-[9.5px] font-bold border cursor-pointer disabled:opacity-45 shrink-0 ${
+          className={`px-1 sm:px-1.5 py-0.5 sm:py-1 rounded font-mono text-[8px] sm:text-[9.5px] font-bold border cursor-pointer disabled:opacity-45 shrink-0 ${
             snapshot.gates.hack.status === 'done'
               ? 'border-[#10B981]/60 bg-[#10B981]/20 text-[#6EE7B7]'
               : 'border-[#F59E0B] bg-[#F59E0B] text-[#0B0E11] hazard-pulse'
           }`}
         >
-          {snapshot.gates.hack.status === 'done' ? 'RUN ✓' : 'HACK'}
+          {snapshot.gates.hack.status === 'done' ? 'RUN✓' : 'HACK'}
         </button>
       </div>
 
-      {/* Amber GPS / FMS Unit (GS Check) */}
-      <div className="harvard-bezel rounded px-1.5 py-1 flex flex-col gap-1">
-        <div className="flex items-center justify-between font-mono text-[8.5px] lg:text-[9px] text-[#fbbf24] tabular-nums">
-          <span id="readout-gs" className="font-bold">
+      {/* Amber GPS / FMS Display (GS Check) */}
+      <div className="harvard-bezel rounded px-1.5 py-1 flex flex-col gap-0.5 sm:gap-1">
+        <div className="flex items-center justify-between font-mono text-[7px] sm:text-[8.5px] text-[#fbbf24] tabular-nums">
+          <span id={zoom ? undefined : 'readout-gs'} className="font-bold">
             GS {Math.round(snapshot.groundSpeedKts)}
           </span>
           <span>D {Math.max(0, leg.distanceNm - snapshot.legDistanceNm).toFixed(1)}</span>
-          <span>{formatSimTime(estRemSec)}</span>
+          <span className="hidden sm:inline">{formatSimTime(estRemSec)}</span>
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-3 gap-0.5 sm:gap-1">
           <button
-            id="btn-gs-visual"
+            id={zoom ? undefined : 'btn-gs-visual'}
             type="button"
             disabled={gsDone}
             onClick={(e) => {
               e.stopPropagation();
               onCompleteGs('visual');
             }}
-            className="py-0.5 rounded bg-[#152d24] border border-[#10b981]/60 font-mono text-[8.5px] font-semibold text-[#6ee7b7] cursor-pointer disabled:opacity-40"
+            className="py-0.5 rounded bg-[#152d24] border border-[#10b981]/60 font-mono text-[7px] sm:text-[8.5px] font-semibold text-[#6ee7b7] cursor-pointer disabled:opacity-40"
           >
-            {gsDone ? 'GS ✓' : 'GS CHK'}
+            {gsDone ? 'GS✓' : 'CHK'}
           </button>
           <button
-            id="btn-gs-revise"
+            id={zoom ? undefined : 'btn-gs-revise'}
             type="button"
             disabled={gsDone}
             onClick={(e) => {
               e.stopPropagation();
               onCompleteGs('reviseEta');
             }}
-            className="py-0.5 rounded bg-[#132a3e] border border-[#38bdf8]/60 font-mono text-[8.5px] font-semibold text-[#7dd3fc] cursor-pointer disabled:opacity-40"
+            className="py-0.5 rounded bg-[#132a3e] border border-[#38bdf8]/60 font-mono text-[7px] sm:text-[8.5px] font-semibold text-[#7dd3fc] cursor-pointer disabled:opacity-40"
           >
             REV
           </button>
           <button
-            id="btn-gs-fallback"
+            id={zoom ? undefined : 'btn-gs-fallback'}
             type="button"
             disabled={gsDone}
             onClick={(e) => {
               e.stopPropagation();
               onCompleteGs('fallbackTiming');
             }}
-            className={`py-0.5 rounded border font-mono text-[8.5px] font-bold cursor-pointer disabled:opacity-40 ${
+            className={`py-0.5 rounded border font-mono text-[7px] sm:text-[8.5px] font-bold cursor-pointer disabled:opacity-40 ${
               gsDenial
                 ? 'bg-[#f59e0b] border-[#fde68a] text-[#0b0e11] hazard-pulse'
                 : 'bg-[#2a2315] border-[#f59e0b]/60 text-[#fde68a]'
             }`}
           >
-            TMG FB
+            FB
           </button>
         </div>
       </div>
 
-      {/* VHF 126.70 Radio Control Head (with subtle rotary knob accents matching Freelook) */}
-      <div className="harvard-bezel rounded px-1.5 py-1 flex flex-col gap-1">
-        <div className="flex items-center justify-between font-mono text-[8.5px] lg:text-[9px]">
-          <span className="text-[#4ade80] font-bold flex items-center gap-1">
+      {/* VHF 126.70 Radio Control Head (with rotary knobs) */}
+      <div className="harvard-bezel rounded px-1.5 py-1 flex flex-col gap-0.5 sm:gap-1">
+        <div className="flex items-center justify-between font-mono text-[7px] sm:text-[8.5px]">
+          <span className="text-[#4ade80] font-bold flex items-center gap-0.5">
             <Radio className="w-2.5 h-2.5" />
-            126.70
+            126.7
           </span>
           <span className={snapshot.activeRadio ? 'text-[#f59e0b] font-bold hazard-pulse' : 'text-[#64748b]'}>
-            {snapshot.activeRadio ? 'RX ACT' : 'STBY'}
+            {snapshot.activeRadio ? 'RX' : 'STBY'}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1">
           <span className="hidden lg:inline-block w-3 h-3 rounded-full bg-[#1e293b] border border-[#64748b] shrink-0" />
-          <div className="grid grid-cols-3 gap-1 flex-1">
+          <div className="grid grid-cols-3 gap-0.5 sm:gap-1 flex-1">
             <button
-              id="btn-radio-ignore"
+              id={zoom ? undefined : 'btn-radio-ignore'}
               type="button"
               disabled={!snapshot.activeRadio}
               onClick={(e) => {
                 e.stopPropagation();
                 onRespondRadio('ignored');
               }}
-              className="py-0.5 rounded bg-[#1e293b] border border-[#334155] font-mono text-[8.5px] font-semibold text-[#cbd5e1] cursor-pointer disabled:opacity-40"
+              className="py-0.5 rounded bg-[#1e293b] border border-[#334155] font-mono text-[7px] sm:text-[8.5px] font-semibold text-[#cbd5e1] cursor-pointer disabled:opacity-40"
             >
               IGN
             </button>
             <button
-              id="btn-radio-position"
+              id={zoom ? undefined : 'btn-radio-position'}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onRespondRadio('position');
               }}
-              className="py-0.5 rounded bg-[#132a3e] border border-[#38bdf8]/60 font-mono text-[8.5px] font-semibold text-[#7dd3fc] cursor-pointer"
+              className="py-0.5 rounded bg-[#132a3e] border border-[#38bdf8]/60 font-mono text-[7px] sm:text-[8.5px] font-semibold text-[#7dd3fc] cursor-pointer"
             >
               POS
             </button>
             <button
-              id="btn-radio-conflict"
+              id={zoom ? undefined : 'btn-radio-conflict'}
               type="button"
               disabled={!snapshot.activeRadio}
               onClick={(e) => {
                 e.stopPropagation();
                 onRespondRadio('conflict');
               }}
-              className="py-0.5 rounded bg-[#36270e] border border-[#f59e0b] font-mono text-[8.5px] font-bold text-[#fde68a] cursor-pointer disabled:opacity-40"
+              className="py-0.5 rounded bg-[#36270e] border border-[#f59e0b] font-mono text-[7px] sm:text-[8.5px] font-bold text-[#fde68a] cursor-pointer disabled:opacity-40"
             >
-              CONFL
+              CNF
             </button>
           </div>
           <span className="hidden lg:inline-block w-3 h-3 rounded-full bg-[#1e293b] border border-[#64748b] shrink-0" />
         </div>
       </div>
 
-      {!compact && fz !== 'comms' && (
-        <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
+      {!zoom && fz !== 'comms' && (
+        <span className="hidden sm:inline-block absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
           [C] CLK/RAD
         </span>
       )}
     </div>
   );
 
-  // ── Center Flight Core: Exact Freelook T-Stack (EADI over EHSI + TQ bar + Stby Ball) ──
-  const renderFlightCluster = (compact = false) => (
-    <div
-      id={compact ? 'mobile-cluster-flight' : 'cluster-flight'}
-      onClick={() => handleClusterClick('flight')}
-      className={`relative rounded-md p-1 flex flex-col justify-between gap-1 gaze-transition bg-[#5b7487]/65 border border-[#24303a] min-w-0 ${
-        compact ? 'gaze-sharp w-full' : clusterBlurClass('flight')
-      }`}
-    >
-      {/* Row 1: ASI | Large EADI | Baro ALT */}
-      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.85fr)] gap-1 items-center">
-        <AnalogDial
-          id="readout-ias-dial"
-          label="KTS"
-          value={snapshot.iasKts}
-          min={120}
-          max={300}
-          displayText={`${Math.round(snapshot.iasKts)}`}
-          subText="IAS"
-          color={Math.abs(snapshot.iasKts - 240) <= 12 ? '#10b981' : '#f59e0b'}
-        />
-        <EadiGauge pitchDeg={snapshot.pitchDeg} bankDeg={snapshot.bankDeg} />
-        <AnalogDial
-          id="readout-alt"
-          label={isVisualAlt ? 'MSL' : 'AGL'}
-          value={isVisualAlt ? snapshot.mslAltitudeFt : snapshot.altitudeFt}
-          min={isVisualAlt ? leg.terrainElevation.minFt : 200}
-          max={isVisualAlt ? leg.terrainElevation.maxFt + 950 : 800}
-          displayText={
-            isVisualAlt
-              ? `${Math.round(snapshot.mslAltitudeFt)}`
-              : `${Math.round(snapshot.altitudeFt)}`
-          }
-          subText={isVisualAlt ? '29.92' : 'RADALT'}
-          color={
-            isVisualAlt
-              ? '#cbd5e1'
-              : snapshot.altitudeFt < 350
-                ? '#ef4444'
-                : snapshot.altitudeFt < 425 || snapshot.altitudeFt > 600
-                  ? '#f59e0b'
-                  : '#10b981'
-          }
-        />
-      </div>
-
-      {/* Row 2: Vertical Torque Tape | Large EHSI | VSI */}
-      <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.85fr)] gap-1 items-center">
-        <TorqueTapeBar torquePct={snapshot.torquePct} />
-        <EhsiGauge
-          headingDeg={snapshot.headingDeg}
-          plannedTrackDeg={snapshot.plannedTrackDeg}
-          groundTrackDeg={snapshot.groundTrackDeg}
-        />
-        <AnalogDial
-          label="VSI"
-          value={snapshot.vsiFpm}
-          min={-1500}
-          max={1500}
-          displayText={`${snapshot.vsiFpm >= 0 ? '+' : ''}${Math.round(snapshot.vsiFpm / 100)}`}
-          subText="×100"
-          color="#38bdf8"
-        />
-      </div>
-
-      {/* Row 3: Compact Pedestal with Mini Standby Attitude Ball + HDG/XTK + HAA SET */}
-      <div className="flex items-center justify-between gap-1.5 px-1 py-0.5 rounded bg-[#0c1116]/75 border border-[#24303a] font-mono text-[8.5px] lg:text-[9px]">
-        <EadiGauge pitchDeg={snapshot.pitchDeg} bankDeg={snapshot.bankDeg} mini />
-        <span id="readout-hdg" className="text-[#e2e8f0] tabular-nums truncate">
-          {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}° · XTK{' '}
-          {Math.abs(snapshot.crossTrackNm).toFixed(1)}
-          {snapshot.crossTrackNm >= 0 ? 'R' : 'L'}
-        </span>
-        <button
-          id="btn-gate-haa"
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onTriggerHaa();
-          }}
-          className={`px-1.5 py-0.5 rounded border font-mono text-[8.5px] font-bold cursor-pointer shrink-0 ${
-            snapshot.gates.haa.status === 'done'
-              ? 'border-[#10B981]/60 bg-[#10B981]/20 text-[#6EE7B7]'
-              : 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FDE68A]'
-          }`}
-        >
-          {snapshot.gates.haa.status === 'done' ? 'HAAL ✓' : 'HAA SET'}
-        </button>
-      </div>
-
-      {!compact && fz !== 'flight' && (
-        <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
-          [F] FLIGHT
-        </span>
-      )}
-    </div>
-  );
-
-  // ── Right Wing: 2×2 Analog Engine/Fuel Dials + Recessed Caution Matrix ──
-  const renderSystemsCluster = (compact = false) => (
-    <div
-      id={compact ? 'mobile-cluster-systems' : 'cluster-systems'}
-      onClick={() => handleClusterClick('systems')}
-      className={`relative rounded-md p-1 flex flex-col justify-between gap-1 gaze-transition bg-[#5b7487]/65 border border-[#24303a] min-w-0 ${
-        compact ? 'gaze-sharp w-full' : clusterBlurClass('systems')
-      }`}
-    >
-      {/* Top 2×2 bright green-arc engine/fuel dials matching right side of Freelook */}
-      <div className="grid grid-cols-2 gap-1">
-        <AnalogDial
-          id="btn-gauge-fuel"
-          label="FUEL"
-          value={snapshot.systems.fuel.value}
-          min={800}
-          max={2000}
-          displayText={`${snapshot.systems.fuel.value}`}
-          subText="LB"
-          checked={snapshot.systems.fuel.checked}
-          caution={snapshot.systems.fuel.status === 'caution'}
-          onClick={() => onCheckGauge('fuel')}
-          sizeClass="max-w-[54px] max-h-[54px]"
-        />
-        <AnalogDial
-          id="btn-gauge-engineTemp"
-          label="ITT"
-          value={snapshot.systems.engineTemp.value}
-          min={400}
-          max={850}
-          displayText={`${snapshot.systems.engineTemp.value}`}
-          subText="°C"
-          checked={snapshot.systems.engineTemp.checked}
-          caution={snapshot.systems.engineTemp.status === 'caution'}
-          onClick={() => onCheckGauge('engineTemp')}
-          sizeClass="max-w-[54px] max-h-[54px]"
-        />
-        <AnalogDial
-          id="btn-gauge-hydraulics"
-          label="HYD"
-          value={snapshot.systems.hydraulics.value}
-          min={2000}
-          max={3500}
-          displayText={`${Math.round(snapshot.systems.hydraulics.value / 100)}`}
-          subText="×100"
-          checked={snapshot.systems.hydraulics.checked}
-          caution={snapshot.systems.hydraulics.status === 'caution'}
-          onClick={() => onCheckGauge('hydraulics')}
-          sizeClass="max-w-[54px] max-h-[54px]"
-        />
-        <AnalogDial
-          id="btn-gauge-oilPressure"
-          label="OIL"
-          value={snapshot.systems.oilPressure.value}
-          min={30}
-          max={100}
-          displayText={`${snapshot.systems.oilPressure.value}`}
-          subText="PSI"
-          checked={snapshot.systems.oilPressure.checked}
-          caution={snapshot.systems.oilPressure.status === 'caution'}
-          onClick={() => onCheckGauge('oilPressure')}
-          sizeClass="max-w-[54px] max-h-[54px]"
-        />
-      </div>
-
-      {/* Recessed Caution Advisory Matrix + Triage Buttons */}
-      <div className="harvard-bezel rounded p-1 flex flex-col gap-1 font-mono text-[8px]">
-        <div className="grid grid-cols-2 gap-0.5 text-center">
-          <span
-            className={`px-1 py-0.5 rounded border font-bold ${
-              snapshot.systems.oilPressure.status === 'caution'
-                ? 'border-[#F59E0B] bg-[#F59E0B]/28 text-[#FDE68A]'
-                : 'border-[#1e293b] bg-[#0b0f13] text-[#475569]'
-            }`}
-          >
-            OIL PX
-          </span>
-          <span
-            className={`px-1 py-0.5 rounded border font-bold ${
-              snapshot.haalScanAgeSec > 12
-                ? 'border-[#EF4444] bg-[#EF4444]/28 text-[#FCA5A5]'
-                : 'border-[#1e293b] bg-[#0b0f13] text-[#475569]'
-            }`}
-          >
-            HAAL
-          </span>
+  // ── Center Flight Core: Full CT-156 Freelook T-Stack ──────────────────
+  const renderFlightCluster = (zoom = false) => {
+    const suffix = zoom ? '-zoom' : '';
+    return (
+      <div
+        id={zoom ? 'mobile-zoom-flight' : 'cluster-flight'}
+        onClick={() => !zoom && handleClusterClick('flight')}
+        className={`relative rounded-md p-1 flex flex-col justify-between gap-1 gaze-transition bg-[#5b7487]/65 border border-[#24303a] min-w-0 ${
+          zoom ? 'gaze-sharp w-full' : clusterBlurClass('flight')
+        }`}
+      >
+        {/* Row 1: ASI (ticks) | Large EADI | Baro ALT (ticks) */}
+        <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.85fr)] gap-1 items-center">
+          <AnalogDial
+            id={zoom ? undefined : 'readout-ias-dial'}
+            label="KTS"
+            value={snapshot.iasKts}
+            min={120}
+            max={300}
+            displayText={`${Math.round(snapshot.iasKts)}`}
+            subText="IAS"
+            ticks
+            color={Math.abs(snapshot.iasKts - 240) <= 12 ? '#10b981' : '#f59e0b'}
+          />
+          <EadiGauge pitchDeg={snapshot.pitchDeg} bankDeg={snapshot.bankDeg} idSuffix={suffix} />
+          <AnalogDial
+            id={zoom ? undefined : 'readout-alt'}
+            label={isVisualAlt ? 'MSL' : 'AGL'}
+            value={isVisualAlt ? snapshot.mslAltitudeFt : snapshot.altitudeFt}
+            min={isVisualAlt ? leg.terrainElevation.minFt : 200}
+            max={isVisualAlt ? leg.terrainElevation.maxFt + 950 : 800}
+            displayText={
+              isVisualAlt
+                ? `${Math.round(snapshot.mslAltitudeFt)}`
+                : `${Math.round(snapshot.altitudeFt)}`
+            }
+            subText={isVisualAlt ? '29.92' : 'RADALT'}
+            ticks
+            color={
+              isVisualAlt
+                ? '#cbd5e1'
+                : snapshot.altitudeFt < 350
+                  ? '#ef4444'
+                  : snapshot.altitudeFt < 425 || snapshot.altitudeFt > 600
+                    ? '#f59e0b'
+                    : '#10b981'
+            }
+          />
         </div>
+
+        {/* Row 2: Dual Vertical Green LED Columns (TQ + NP) | Large EHSI | VSI */}
+        <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.85fr)] gap-1 items-center">
+          <DualEngineLedColumns torquePct={snapshot.torquePct} iasKts={snapshot.iasKts} />
+          <EhsiGauge
+            headingDeg={snapshot.headingDeg}
+            plannedTrackDeg={snapshot.plannedTrackDeg}
+            groundTrackDeg={snapshot.groundTrackDeg}
+          />
+          <AnalogDial
+            label="VSI"
+            value={snapshot.vsiFpm}
+            min={-1500}
+            max={1500}
+            displayText={`${snapshot.vsiFpm >= 0 ? '+' : ''}${Math.round(snapshot.vsiFpm / 100)}`}
+            subText="×100"
+            color="#38bdf8"
+          />
+        </div>
+
+        {/* Row 3: Lower Pedestal — Mini Stby ASI | Stby Attitude Ball | Mini Stby ALT + HAA SET */}
+        <div className="flex items-center justify-between gap-1 px-1 py-0.5 rounded bg-[#0c1116]/80 border border-[#24303a] font-mono text-[8px] sm:text-[9px]">
+          <div className="flex items-center gap-1 shrink-0">
+            <AnalogDial
+              label=""
+              value={snapshot.iasKts}
+              min={120}
+              max={300}
+              displayText=""
+              color="#cbd5e1"
+              mini
+            />
+            <EadiGauge pitchDeg={snapshot.pitchDeg} bankDeg={snapshot.bankDeg} mini idSuffix={suffix} />
+            <AnalogDial
+              label=""
+              value={isVisualAlt ? snapshot.mslAltitudeFt : snapshot.altitudeFt}
+              min={isVisualAlt ? leg.terrainElevation.minFt : 200}
+              max={isVisualAlt ? leg.terrainElevation.maxFt + 950 : 800}
+              displayText=""
+              color="#38bdf8"
+              mini
+            />
+          </div>
+          <span id={zoom ? undefined : 'readout-hdg'} className="text-[#e2e8f0] tabular-nums truncate hidden sm:inline">
+            {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}° · XTK{' '}
+            {Math.abs(snapshot.crossTrackNm).toFixed(1)}
+            {snapshot.crossTrackNm >= 0 ? 'R' : 'L'}
+          </span>
+          <button
+            id={zoom ? undefined : 'btn-gate-haa'}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTriggerHaa();
+            }}
+            className={`px-1 sm:px-1.5 py-0.5 rounded border font-mono text-[7.5px] sm:text-[8.5px] font-bold cursor-pointer shrink-0 ${
+              snapshot.gates.haa.status === 'done'
+                ? 'border-[#10B981]/60 bg-[#10B981]/20 text-[#6EE7B7]'
+                : 'border-[#F59E0B] bg-[#F59E0B]/20 text-[#FDE68A]'
+            }`}
+          >
+            {snapshot.gates.haa.status === 'done' ? 'HAAL✓' : 'HAA'}
+          </button>
+        </div>
+
+        {!zoom && fz !== 'flight' && (
+          <span className="hidden sm:inline-block absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
+            [F] FLIGHT
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  // ── Right Wing: 2×2 Green-Arc Engine/Fuel Dials + 4×3 Caution Matrix ──
+  const renderSystemsCluster = (zoom = false) => {
+    const tiles: Array<{ lbl: string; sev: 'off' | 'amber' | 'red' }> = [
+      { lbl: 'OIL PX', sev: snapshot.systems.oilPressure.status === 'caution' ? 'amber' : 'off' },
+      { lbl: 'HAAL', sev: snapshot.haalScanAgeSec > 12 ? 'red' : 'off' },
+      { lbl: 'LOW ALT', sev: criticalAlt ? 'red' : 'off' },
+      { lbl: 'FUEL', sev: snapshot.systems.fuel.status === 'caution' ? 'amber' : 'off' },
+      { lbl: 'VHF RX', sev: snapshot.activeRadio?.isFactor ? 'amber' : 'off' },
+      { lbl: 'ITT HI', sev: snapshot.systems.engineTemp.status === 'caution' ? 'amber' : 'off' },
+      { lbl: 'HYD PX', sev: snapshot.systems.hydraulics.status === 'caution' ? 'amber' : 'off' },
+      { lbl: 'TNL', sev: tunneling ? 'red' : 'off' },
+      { lbl: 'BUS 1', sev: 'off' },
+      { lbl: 'GEN', sev: 'off' },
+      { lbl: 'BATT', sev: 'off' },
+      { lbl: 'BLEED', sev: 'off' },
+    ];
+
+    return (
+      <div
+        id={zoom ? 'mobile-zoom-systems' : 'cluster-systems'}
+        onClick={() => !zoom && handleClusterClick('systems')}
+        className={`relative rounded-md p-1 flex flex-col justify-between gap-1 gaze-transition bg-[#5b7487]/65 border border-[#24303a] min-w-0 ${
+          zoom ? 'gaze-sharp w-full' : clusterBlurClass('systems')
+        }`}
+      >
+        {/* Top 2×2 bright green-arc engine/fuel dials */}
         <div className="grid grid-cols-2 gap-1">
-          <button
-            id="btn-ops-compress"
-            type="button"
-            disabled={opsDone}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCompleteOps('compressFuel');
-            }}
-            className="py-0.5 rounded border border-[#38bdf8] bg-[#38bdf8]/20 text-[#7dd3fc] font-bold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-40"
-          >
-            <Zap className="w-2.5 h-2.5" />
-            FUEL
-          </button>
-          <button
-            id="btn-ops-full"
-            type="button"
-            disabled={opsDone || checkedCount < 4}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCompleteOps('full');
-            }}
-            className="py-0.5 rounded border border-[#10b981] bg-[#10b981]/20 text-[#6ee7b7] font-bold cursor-pointer disabled:opacity-40"
-          >
-            OPS {checkedCount}/4
-          </button>
+          <AnalogDial
+            id={zoom ? undefined : 'btn-gauge-fuel'}
+            label="FUEL"
+            value={snapshot.systems.fuel.value}
+            min={800}
+            max={2000}
+            displayText={`${snapshot.systems.fuel.value}`}
+            subText="LB"
+            checked={snapshot.systems.fuel.checked}
+            caution={snapshot.systems.fuel.status === 'caution'}
+            onClick={() => onCheckGauge('fuel')}
+            sizeClass="max-w-[52px] max-h-[52px]"
+          />
+          <AnalogDial
+            id={zoom ? undefined : 'btn-gauge-engineTemp'}
+            label="ITT"
+            value={snapshot.systems.engineTemp.value}
+            min={400}
+            max={850}
+            displayText={`${snapshot.systems.engineTemp.value}`}
+            subText="°C"
+            checked={snapshot.systems.engineTemp.checked}
+            caution={snapshot.systems.engineTemp.status === 'caution'}
+            onClick={() => onCheckGauge('engineTemp')}
+            sizeClass="max-w-[52px] max-h-[52px]"
+          />
+          <AnalogDial
+            id={zoom ? undefined : 'btn-gauge-hydraulics'}
+            label="HYD"
+            value={snapshot.systems.hydraulics.value}
+            min={2000}
+            max={3500}
+            displayText={`${Math.round(snapshot.systems.hydraulics.value / 100)}`}
+            subText="×100"
+            checked={snapshot.systems.hydraulics.checked}
+            caution={snapshot.systems.hydraulics.status === 'caution'}
+            onClick={() => onCheckGauge('hydraulics')}
+            sizeClass="max-w-[52px] max-h-[52px]"
+          />
+          <AnalogDial
+            id={zoom ? undefined : 'btn-gauge-oilPressure'}
+            label="OIL"
+            value={snapshot.systems.oilPressure.value}
+            min={30}
+            max={100}
+            displayText={`${snapshot.systems.oilPressure.value}`}
+            subText="PSI"
+            checked={snapshot.systems.oilPressure.checked}
+            caution={snapshot.systems.oilPressure.status === 'caution'}
+            onClick={() => onCheckGauge('oilPressure')}
+            sizeClass="max-w-[52px] max-h-[52px]"
+          />
         </div>
-      </div>
 
-      {!compact && fz !== 'systems' && (
-        <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
-          [Y] ENG/FUEL
-        </span>
-      )}
-    </div>
-  );
+        {/* Bottom 4×3 Recessed Caution / Advisory Matrix + Triage Switches */}
+        <div className="harvard-bezel rounded p-1 flex flex-col gap-1 font-mono">
+          <div className="grid grid-cols-4 gap-[2px] text-center">
+            {tiles.map((tl) => (
+              <span
+                key={tl.lbl}
+                className={`px-0.5 py-[2px] rounded-[2px] border text-[5.2px] sm:text-[6px] font-bold leading-none truncate ${
+                  tl.sev === 'red'
+                    ? 'border-[#ef4444] bg-[#ef4444]/35 text-[#fecaca]'
+                    : tl.sev === 'amber'
+                      ? 'border-[#f59e0b] bg-[#f59e0b]/30 text-[#fde68a]'
+                      : 'border-[#1e293b] bg-[#0a0f14] text-[#3b4754]'
+                }`}
+              >
+                {tl.lbl}
+              </span>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1 text-[7.5px] sm:text-[8.5px]">
+            <button
+              id={zoom ? undefined : 'btn-ops-compress'}
+              type="button"
+              disabled={opsDone}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCompleteOps('compressFuel');
+              }}
+              className="py-0.5 rounded border border-[#38bdf8] bg-[#38bdf8]/20 text-[#7dd3fc] font-bold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-40"
+            >
+              <Zap className="w-2.5 h-2.5" />
+              FUEL
+            </button>
+            <button
+              id={zoom ? undefined : 'btn-ops-full'}
+              type="button"
+              disabled={opsDone || checkedCount < 4}
+              onClick={(e) => {
+                e.stopPropagation();
+                onCompleteOps('full');
+              }}
+              className="py-0.5 rounded border border-[#10b981] bg-[#10b981]/20 text-[#6ee7b7] font-bold cursor-pointer disabled:opacity-40"
+            >
+              OPS {checkedCount}/4
+            </button>
+          </div>
+        </div>
+
+        {!zoom && fz !== 'systems' && (
+          <span className="hidden sm:inline-block absolute top-0.5 left-1 px-1 py-0.5 rounded bg-[#0B0E11]/85 font-mono text-[7.5px] font-bold text-[#EDF2F7] tracking-[0.06em] pointer-events-none">
+            [Y] ENG/FUEL
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const mobileZoomActive = fz === 'comms' || fz === 'flight' || fz === 'systems';
 
   return (
     <section
       aria-label="CT-156 Harvard II Freelook Cockpit"
       className="freelook-cockpit-shell absolute bottom-0 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-none select-none safe-pb"
     >
-      {/* Fused Freelook Top Shroud SVG: Dark-blue nose cowling + dual prongs + AoA pod + Barrel Whiskey Compass + Arched Black Glareshield */}
+      {/* Deep-Perspective Freelook Top Shroud SVG: Long tapered dark-blue nose cowling + dual prongs + AoA + barrel compass + steeply sloped arched glareshield */}
       <svg
-        viewBox="0 0 900 132"
-        className="w-full h-auto block -mb-[2px] pointer-events-none drop-shadow-[0_-4px_12px_rgba(0,0,0,0.45)]"
+        viewBox="0 0 900 205"
+        className="w-full h-auto block -mb-[2px] pointer-events-none freelook-shroud-svg drop-shadow-[0_-6px_16px_rgba(0,0,0,0.48)]"
       >
-        {/* Curved dark-blue CT-156 nose cowling protruding from top center */}
+        <defs>
+          <linearGradient id="nose-cowling-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1f2f49" />
+            <stop offset="35%" stopColor="#2e4466" />
+            <stop offset="100%" stopColor="#3a5278" />
+          </linearGradient>
+        </defs>
+
+        {/* Subtle vertical spinner/prop-disk sheen line above nose */}
+        <line x1="450" y1="0" x2="450" y2="32" stroke="#cbd5e1" strokeWidth="2" opacity="0.22" />
+
+        {/* Long, deep-perspective tapered dark-blue CT-156 nose cowling */}
         <g>
           <path
-            d="M 285,96 Q 305,40 450,30 Q 595,40 615,96 Z"
-            fill="#2b3e5e"
-            stroke="#0f151c"
+            d="M 235,155 Q 278,76 410,36 L 450,30 L 490,36 Q 622,76 665,155 Z"
+            fill="url(#nose-cowling-grad)"
+            stroke="#0d131a"
             strokeWidth="2.5"
           />
-          {/* Subtle upper fuselage highlight */}
           <path
-            d="M 328,88 Q 350,46 450,38 Q 550,46 572,88 Z"
-            fill="#384e73"
-            opacity="0.72"
+            d="M 278,148 Q 315,82 418,44 L 450,39 L 482,44 Q 585,82 622,148 Z"
+            fill="#46608a"
+            opacity="0.34"
           />
-          {/* Center fuselage spine crease */}
-          <line x1="450" y1="30" x2="450" y2="78" stroke="#182538" strokeWidth="2.2" opacity="0.7" />
-          {/* Dual upright black prongs on nose crest (matching Freelook screenshot) */}
-          <rect x="434" y="13" width="6" height="22" rx="1.5" fill="#141920" stroke="#2c3540" strokeWidth="1" />
-          <rect x="460" y="13" width="6" height="22" rx="1.5" fill="#141920" stroke="#2c3540" strokeWidth="1" />
-          <rect x="431" y="30" width="38" height="6" rx="1.5" fill="#1c232d" />
+          <line x1="450" y1="30" x2="450" y2="132" stroke="#182436" strokeWidth="2.4" opacity="0.7" />
+          {/* Prominent dual upright black prongs at nose crest */}
+          <rect x="433" y="8" width="6.5" height="27" rx="1.5" fill="#12171e" stroke="#2c3540" strokeWidth="1.2" />
+          <rect x="460.5" y="8" width="6.5" height="27" rx="1.5" fill="#12171e" stroke="#2c3540" strokeWidth="1.2" />
+          <rect x="428" y="30" width="44" height="7" rx="2" fill="#1a212b" />
         </g>
 
-        {/* Left Shoulder AoA Indexer Pod (slightly canted on curve) */}
-        <g transform="translate(206, 20) rotate(-6)">
-          <rect x="0" y="42" width="12" height="26" fill="#1c222b" stroke="#0c0f14" strokeWidth="1.5" />
-          <rect x="-8" y="0" width="28" height="48" rx="3" fill="#1b2027" stroke="#0b0e12" strokeWidth="2" />
-          <rect x="-3" y="5" width="18" height="38" rx="1.5" fill="#090c10" />
-          <path d="M 2,16 L 6,10 L 10,16" fill="none" stroke={aoaSlow ? '#ef4444' : '#3b1c1c'} strokeWidth="2.4" strokeLinecap="round" />
-          <circle cx="6" cy="24" r="3.4" fill="none" stroke={aoaOn ? '#f59e0b' : '#3d3018'} strokeWidth="2.4" />
-          <path d="M 2,32 L 6,38 L 10,32" fill="none" stroke={aoaFast ? '#10b981' : '#18362a'} strokeWidth="2.4" strokeLinecap="round" />
+        {/* Left Shoulder Canted AoA Indexer Pod */}
+        <g transform="translate(194, 42) rotate(-7)">
+          <rect x="2" y="48" width="12" height="44" fill="#1c222b" stroke="#0c0f14" strokeWidth="1.8" />
+          <rect x="-10" y="0" width="32" height="54" rx="3.5" fill="#1b2027" stroke="#0b0e12" strokeWidth="2.2" />
+          <rect x="-4" y="6" width="20" height="42" rx="1.5" fill="#090c10" />
+          <path d="M 1,18 L 6,11 L 11,18" fill="none" stroke={aoaSlow ? '#ef4444' : '#3b1c1c'} strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="6" cy="27" r="3.8" fill="none" stroke={aoaOn ? '#f59e0b' : '#3d3018'} strokeWidth="2.6" />
+          <path d="M 1,36 L 6,43 L 11,36" fill="none" stroke={aoaFast ? '#10b981' : '#18362a'} strokeWidth="2.6" strokeLinecap="round" />
         </g>
 
-        {/* Right Shoulder Barrel Standby Whiskey Compass on stalk */}
-        <g transform="translate(692, 24)">
-          <rect x="-7" y="34" width="14" height="36" fill="#1b212a" stroke="#0b0e12" strokeWidth="1.5" />
-          <rect x="-26" y="4" width="52" height="34" rx="11" fill="#1b2027" stroke="#0b0e12" strokeWidth="2.2" />
-          <rect x="-18" y="11" width="36" height="20" rx="3" fill="#080b0f" stroke="#2d3748" strokeWidth="1" />
+        {/* Right Shoulder Barrel Standby Whiskey Compass on angled dark stalk */}
+        <g transform="translate(730, 74)">
+          <rect x="-7" y="34" width="14" height="50" fill="#1b212a" stroke="#0b0e12" strokeWidth="1.8" />
+          <rect x="-28" y="0" width="56" height="38" rx="12" fill="#1b2027" stroke="#0b0e12" strokeWidth="2.4" />
+          <rect x="-20" y="8" width="40" height="22" rx="3" fill="#080b0f" stroke="#2d3748" strokeWidth="1.2" />
           <text
             x="0"
-            y="25"
+            y="23"
             fill="#e2e8f0"
             fontFamily="JetBrains Mono, monospace"
-            fontSize="11.5"
+            fontSize="12.5"
             fontWeight="700"
             textAnchor="middle"
           >
             {String(Math.round(snapshot.headingDeg) % 360).padStart(3, '0')}°
           </text>
-          <line x1="0" y1="11" x2="0" y2="31" stroke="#ef4444" strokeWidth="1.4" opacity="0.9" />
+          <line x1="0" y1="8" x2="0" y2="30" stroke="#ef4444" strokeWidth="1.5" opacity="0.92" />
         </g>
 
-        {/* Bold Arched Black Tubular Glareshield Coaming merging seamlessly into panel side walls */}
+        {/* Steeply Arched Black Tubular Glareshield Coaming merging down into side rails */}
         <path
-          d="M 4,132 L 16,120 Q 112,72 248,66 Q 450,56 652,66 Q 788,72 884,120 L 896,132 Z"
+          d="M 0,205 L 10,188 Q 108,118 242,108 Q 450,94 658,108 Q 792,118 890,188 L 900,205 Z"
           fill="#14181e"
-          stroke="#0a0d11"
-          strokeWidth="3"
-        />
-        <path
-          d="M 20,124 Q 118,78 248,72 Q 450,62 652,72 Q 782,78 880,124"
-          fill="none"
-          stroke="#2d3540"
+          stroke="#090c10"
           strokeWidth="3.5"
         />
+        <path
+          d="M 16,194 Q 112,126 244,116 Q 450,102 656,116 Q 788,126 884,194"
+          fill="none"
+          stroke="#2f3844"
+          strokeWidth="4"
+        />
 
-        {/* Master Warning / Master Caution brow annunciators under crown lip */}
+        {/* Master Warning / Caution brow lights tucked beneath top crown lip */}
         <rect
-          x="398"
-          y="78"
-          width="30"
-          height="10"
+          x="394"
+          y="124"
+          width="32"
+          height="11"
           rx="1.5"
           fill={criticalAlt || tunneling ? '#ef4444' : '#3a2222'}
         />
         <rect
-          x="435"
-          y="78"
-          width="30"
-          height="10"
+          x="434"
+          y="124"
+          width="32"
+          height="11"
           rx="1.5"
           fill={
             snapshot.activeRadio?.isFactor || snapshot.haalScanAgeSec > 12 || tunneling
@@ -783,113 +904,58 @@ export function HarvardPanel({
               : '#38301d'
           }
         />
-        <rect x="472" y="78" width="30" height="10" rx="1.5" fill="#1e2630" />
+        <rect x="474" y="124" width="32" height="11" rx="1.5" fill="#1e2630" />
 
-        {/* Powder blue-grey top curve reveal inside glareshield arch */}
+        {/* Sloped powder blue-grey CT-156 upper panel reveal beneath glareshield arch */}
         <path
-          d="M 28,132 Q 124,96 252,92 L 648,92 Q 776,96 872,132 Z"
+          d="M 24,205 Q 124,148 256,142 L 644,142 Q 776,148 876,205 Z"
           fill="#7d98ab"
           stroke="#1b232c"
-          strokeWidth="1.5"
+          strokeWidth="2"
         />
       </svg>
 
-      {/* Main Powder Blue-Grey CT-156 Instrument Panel inside dark cockpit side walls */}
-      <div className="pointer-events-auto w-full bg-[#14181e] px-1.5 sm:px-2.5 pt-0.5 pb-1 border-x-[6px] border-[#0f1318] shadow-[0_-12px_36px_rgba(0,0,0,0.65)]">
+      {/* Main Powder Blue-Grey CT-156 Instrument Panel inside dark cockpit side walls with yellow/black sill accents */}
+      <div className="pointer-events-auto relative w-full bg-[#12161c] px-1.5 sm:px-2.5 pt-0.5 pb-1.5 border-x-[6px] sm:border-x-[10px] border-[#0a0d11] shadow-[0_-12px_36px_rgba(0,0,0,0.68)]">
+        {/* Left & Right subtle yellow/black hazard cockpit sill markings matching Freelook screenshot */}
+        <div className="cockpit-sill-stripes absolute -left-[6px] sm:-left-[10px] bottom-2 w-[6px] sm:w-[8px] h-10 opacity-80 rounded-r-[1px]" />
+        <div className="cockpit-sill-stripes absolute -right-[6px] sm:-right-[10px] bottom-2 w-[6px] sm:w-[8px] h-10 opacity-80 rounded-l-[1px]" />
+
         <div className="harvard-panel-plate rounded-t-md">
-          {/* Desktop / Landscape (>= md): Full 3-column Freelook CT-156 layout */}
-          <div className="hidden md:grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.58fr)_minmax(0,1.05fr)] gap-1.5 lg:gap-2 p-1.5 lg:p-2">
+          {/* Full Real 3-Column × 3-Row CT-156 Panel on ALL Viewports (Desktop, Landscape & Portrait Phone!) */}
+          <div className="grid grid-cols-[minmax(0,1.02fr)_minmax(0,1.58fr)_minmax(0,1.05fr)] gap-1 sm:gap-1.5 lg:gap-2 p-1 sm:p-1.5 lg:p-2">
             {renderCommsCluster(false)}
             {renderFlightCluster(false)}
             {renderSystemsCluster(false)}
           </div>
-
-          {/* Mobile Portrait (< md): Recognizable blurred 3-column Freelook preview OR tapped zoomed cluster */}
-          <div className="md:hidden flex flex-col">
-            {fz !== 'outside' && fz !== 'map' ? (
-              <div className="p-2 bg-[#4a6274]">
-                <div className="flex items-center justify-between mb-1.5 font-mono text-[10px]">
-                  <span className="text-[#edf2f7] font-bold tracking-[0.08em]">
-                    {fz === 'flight'
-                      ? 'PRIMARY FLIGHT'
-                      : fz === 'comms'
-                        ? 'CLOCK / RADIO / GPS'
-                        : 'ENGINE & FUEL'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onFocusZone('outside')}
-                    className="px-2 py-0.5 rounded bg-[#10b981]/25 border border-[#10b981] text-[#6ee7b7] font-bold flex items-center gap-1"
-                  >
-                    <Eye className="w-3 h-3" />
-                    EYES OUT
-                  </button>
-                </div>
-                {fz === 'comms' && renderCommsCluster(true)}
-                {fz === 'flight' && renderFlightCluster(true)}
-                {fz === 'systems' && renderSystemsCluster(true)}
-              </div>
-            ) : (
-              <div className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.95fr)] gap-1 p-1 max-h-[116px] overflow-hidden">
-                <div
-                  onClick={() => handleClusterClick('comms')}
-                  className="gaze-fuzzy cursor-pointer flex flex-col gap-0.5 rounded bg-[#0c1116]/70 p-1"
-                >
-                  <div className="h-5 rounded bg-[#0b0f13] border border-[#334155]" />
-                  <div className="h-6 rounded bg-[#2a2315] border border-[#f59e0b]/40" />
-                  <div className="h-6 rounded bg-[#0b0f13] border border-[#334155]" />
-                </div>
-                <div
-                  onClick={() => handleClusterClick('flight')}
-                  className="gaze-fuzzy cursor-pointer grid grid-cols-3 gap-0.5 rounded bg-[#0c1116]/70 p-1"
-                >
-                  <div className="rounded-full bg-[#0b0f13] border border-[#334155] aspect-square" />
-                  <div className="rounded bg-[#2374b5] border border-[#334155] aspect-square" />
-                  <div className="rounded-full bg-[#0b0f13] border border-[#334155] aspect-square" />
-                  <div className="rounded bg-[#10b981]/50 border border-[#334155] aspect-square" />
-                  <div className="rounded bg-[#070b0f] border border-[#38bdf8]/40 aspect-square" />
-                  <div className="rounded-full bg-[#0b0f13] border border-[#334155] aspect-square" />
-                </div>
-                <div
-                  onClick={() => handleClusterClick('systems')}
-                  className="gaze-fuzzy cursor-pointer grid grid-cols-2 gap-0.5 rounded bg-[#0c1116]/70 p-1"
-                >
-                  <div className="rounded-full bg-[#0b0f13] border border-[#10b981]/50 aspect-square" />
-                  <div className="rounded-full bg-[#0b0f13] border border-[#10b981]/50 aspect-square" />
-                  <div className="rounded-full bg-[#0b0f13] border border-[#10b981]/50 aspect-square" />
-                  <div className="rounded-full bg-[#0b0f13] border border-[#10b981]/50 aspect-square" />
-                </div>
-              </div>
-            )}
-
-            {/* Compact 4-button mobile thumb bar */}
-            <div className="grid grid-cols-4 gap-1 p-1 bg-[#14181e]">
-              {(
-                [
-                  ['comms', 'CLK/RAD', snapshot.activeRadio ? 'border-[#F59E0B] text-[#FDE68A]' : ''],
-                  ['flight', 'FLIGHT', ''],
-                  ['systems', 'ENG/FUEL', snapshot.systems.oilPressure.status === 'caution' ? 'border-[#F59E0B]' : ''],
-                  ['map', kneeboardLocked ? `LOCK ${Math.ceil(snapshot.kneeboardLockedRemainingSec)}s` : 'VFR MAP', ''],
-                ] as Array<[FocusZone, string, string]>
-              ).map(([zone, label, extra]) => (
-                <button
-                  key={zone}
-                  type="button"
-                  onClick={() => onFocusZone(fz === zone ? 'outside' : zone)}
-                  className={`min-h-[40px] rounded border font-mono text-[9.5px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
-                    fz === zone
-                      ? 'bg-[#38BDF8] text-[#071119] border-[#7DD3FC]'
-                      : `bg-[#121820]/95 text-[#CBD5E1] border-[#2d3a4a] ${extra}`
-                  }`}
-                >
-                  {zone === 'map' && (kneeboardLocked ? <Lock className="w-3 h-3" /> : <Map className="w-3 h-3" />)}
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
+
+      {/* Mobile Portrait Tap-to-Zoom Focus Lens (< md only) for effortless thumb interaction */}
+      {mobileZoomActive && (
+        <div className="md:hidden pointer-events-auto absolute inset-x-1.5 bottom-1.5 z-30 rounded-lg border-2 border-[#38BDF8] bg-[#2a3b49]/96 p-2 shadow-2xl">
+          <div className="flex items-center justify-between mb-1.5 font-mono text-[10px]">
+            <span className="text-[#edf2f7] font-bold tracking-[0.08em]">
+              {fz === 'flight'
+                ? 'PRIMARY FLIGHT / HAAL'
+                : fz === 'comms'
+                  ? 'CLOCK / RADIO / GPS'
+                  : 'ENGINE & FUEL'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onFocusZone('outside')}
+              className="px-2 py-0.5 rounded bg-[#10b981]/25 border border-[#10b981] text-[#6ee7b7] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3 h-3" />
+              EYES OUT
+            </button>
+          </div>
+          {fz === 'comms' && renderCommsCluster(true)}
+          {fz === 'flight' && renderFlightCluster(true)}
+          {fz === 'systems' && renderSystemsCluster(true)}
+        </div>
+      )}
     </section>
   );
 }

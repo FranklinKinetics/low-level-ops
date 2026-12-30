@@ -468,11 +468,11 @@ export class SimEngine {
     const iasDrift =
       (Math.sin(t * 0.29 + 2.5) * 0.85 - 0.22) * mult * dt;
 
-    // Smooth continuous virtual stick & throttle dynamics
+    // Smooth continuous virtual stick & throttle dynamics (realistic low-level pitch ±5.5° at 240 kts)
     const targetBank = this.stickX * 32;
-    const targetPitch = this.stickY * 9;
+    const targetPitch = this.stickY * 5.5;
     this.bankDeg += (targetBank - this.bankDeg) * Math.min(1, dt * 6.5);
-    this.pitchDeg += (targetPitch - this.pitchDeg) * Math.min(1, dt * 5.8);
+    this.pitchDeg += (targetPitch - this.pitchDeg) * Math.min(1, dt * 3.8);
     if (Math.abs(this.stickX) < 0.01 && Math.abs(this.bankDeg) < 0.05) this.bankDeg = 0;
     if (Math.abs(this.stickY) < 0.01 && Math.abs(this.pitchDeg) < 0.05) this.pitchDeg = 0;
 
@@ -505,7 +505,7 @@ export class SimEngine {
     // Active altitude dynamics (stick pitch climb/descent + MSL drift over undulating terrain)
     const prevMsl = this.mslAltitudeFt;
     const terrFt = getTerrainElevationAt(leg, this.legDistanceNm);
-    const climbFt = this.pitchDeg * 4.2 * dt;
+    const climbFt = this.pitchDeg * 7.0 * dt;
     this.mslAltitudeFt = clamp(this.mslAltitudeFt + altDrift + climbFt, terrFt + 180, terrFt + 1050);
     this.altitudeFt = clamp(this.mslAltitudeFt - terrFt, 180, 1050);
     const instVsi = ((this.mslAltitudeFt - prevMsl) / dt) * 60;

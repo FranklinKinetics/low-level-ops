@@ -37,6 +37,11 @@ export function Windscreen3D({
   const hitboxesRef = useRef<HazardHitbox[]>([]);
   const smoothPitchRef = useRef(0);
   const smoothBankRef = useRef(0);
+  const smoothAltRef = useRef(500);
+  const smoothLatRef = useRef(0);
+  const smoothLngRef = useRef(0);
+  const smoothHdgRef = useRef(0);
+  const cameraInitRef = useRef(false);
   const lastRafMsRef = useRef(0);
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
@@ -91,7 +96,7 @@ export function Windscreen3D({
         },
         center: [s.lng, s.lat],
         zoom: 14.8,
-        pitch: 82,
+        pitch: 76,
         bearing: s.headingDeg,
       });
 
@@ -132,35 +137,55 @@ export function Windscreen3D({
           : 1 / 60;
       lastRafMsRef.current = now;
 
-      // Smooth 60fps pitch & bank interpolation (eliminates discrete 100ms engine tick stepping)
-      const alpha = 1 - Math.exp(-16 * dt);
-      smoothPitchRef.current += (snap.pitchDeg - smoothPitchRef.current) * alpha;
-      smoothBankRef.current += (snap.bankDeg - smoothBankRef.current) * alpha;
+      // Smooth 60fps attitude, altitude, position & heading interpolation (eliminates 10Hz engine stepping)
+      if (
+        !cameraInitRef.current ||
+        Math.abs(snap.lat - smoothLatRef.current) > 0.05 ||
+        Math.abs(snap.lng - smoothLngRef.current) > 0.05
+      ) {
+        cameraInitRef.current = true;
+        smoothLatRef.current = snap.lat;
+        smoothLngRef.current = snap.lng;
+        smoothHdgRef.current = snap.headingDeg;
+        smoothAltRef.current = snap.altitudeFt;
+        smoothPitchRef.current = snap.pitchDeg;
+        smoothBankRef.current = snap.bankDeg;
+      } else {
+        const attAlpha = 1 - Math.exp(-14 * dt);
+        const altAlpha = 1 - Math.exp(-12 * dt);
+        const posAlpha = 1 - Math.exp(-14 * dt);
+        smoothPitchRef.current += (snap.pitchDeg - smoothPitchRef.current) * attAlpha;
+        smoothBankRef.current += (snap.bankDeg - smoothBankRef.current) * attAlpha;
+        smoothAltRef.current += (snap.altitudeFt - smoothAltRef.current) * altAlpha;
+        smoothLatRef.current += (snap.lat - smoothLatRef.current) * posAlpha;
+        smoothLngRef.current += (snap.lng - smoothLngRef.current) * posAlpha;
+        smoothHdgRef.current += angleDiffDeg(snap.headingDeg, smoothHdgRef.current) * posAlpha;
+      }
 
-      // 1. Update rigid exterior world transform (pitch translates vertically, bank rolls smoothly — zero sky haze-out!)
+      // 1. Update rigid exterior world transform (subtle realistic ±30px max pitch shift)
       if (worldRef.current) {
-        const pitchPx = smoothPitchRef.current * 8.5;
+        const pitchPx = smoothPitchRef.current * 5.5;
         const bankDeg = -smoothBankRef.current * 0.65;
         worldRef.current.style.transform = `translate3d(0, ${pitchPx.toFixed(2)}px, 0) rotate(${bankDeg.toFixed(2)}deg)`;
       }
 
-      // 2. Update MapLibre 3D Camera (constant pitch=82; altitude-coupled zoom for ground rush)
+      // 2. Update MapLibre 3D Camera (constant pitch=76 hides far tile-cull boundary completely behind sky!)
       const map = mapRef.current;
       if (map && map.isStyleLoaded()) {
         try {
-          const altFt = Math.max(180, snap.altitudeFt);
+          const altFt = Math.max(180, smoothAltRef.current);
           const lookAheadNm = clamp(0.55 * (altFt / 500), 0.28, 1.05);
           const target = destinationPoint(
-            { lat: snap.lat, lng: snap.lng },
-            snap.headingDeg,
+            { lat: smoothLatRef.current, lng: smoothLngRef.current },
+            smoothHdgRef.current,
             lookAheadNm,
           );
           const zoom = clamp(15.0 - Math.log2(altFt / 500) * 1.1, 13.4, 16.6);
           map.jumpTo({
             center: [target.lng, target.lat],
             zoom,
-            pitch: 82,
-            bearing: snap.headingDeg,
+            pitch: 76,
+            bearing: smoothHdgRef.current,
           });
         } catch {
           // Ignore transient resize/camera errors
@@ -184,23 +209,23 @@ export function Windscreen3D({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
 
-          // Invariant flat-plane horizon for locked pitch=82° camera (zero clipping singularity jumps!)
-          const horizonY = h * 0.345;
+          // Solid sky horizon hides MapLibre's far tile-cull edge completely (zero pop-in glitching!)
+          const horizonY = h * 0.385;
           const leg = snap.route.legs[snap.legNumber - 1];
 
-          // Crisp daytime Saskatchewan sky strictly above exact horizon (no creeping haze, no seam!)
-          const sky = ctx.createLinearGradient(0, h * 0.16, 0, horizonY + 8);
+          // Crisp daytime Saskatchewan sky strictly above horizon + clean 20px atmospheric feather
+          const sky = ctx.createLinearGradient(0, h * 0.14, 0, horizonY);
           sky.addColorStop(0, '#2f6fb8');
           sky.addColorStop(0.58, '#6fa8d8');
           sky.addColorStop(1, '#c8dce6');
           ctx.fillStyle = sky;
-          ctx.fillRect(0, 0, w, Math.max(0, horizonY + 4));
+          ctx.fillRect(0, 0, w, horizonY);
 
-          const blend = ctx.createLinearGradient(0, horizonY + 4, 0, horizonY + 14);
+          const blend = ctx.createLinearGradient(0, horizonY, 0, horizonY + 20);
           blend.addColorStop(0, 'rgba(200, 220, 230, 1)');
           blend.addColorStop(1, 'rgba(200, 220, 230, 0)');
           ctx.fillStyle = blend;
-          ctx.fillRect(0, horizonY + 4, w, 10);
+          ctx.fillRect(0, horizonY, w, 20);
 
           // Procedural Saskatchewan prairie fallback if WebGL failed or style hasn't loaded yet
           if (mapFailed || !mapReady) {
@@ -443,8 +468,7 @@ export function Windscreen3D({
       {/* Unified rigid exterior world stage: pitch translates vertically, bank rolls cleanly (zero sky haze-out!) */}
       <div
         ref={worldRef}
-        className="absolute -inset-[26%] overflow-hidden will-change-transform"
-        style={{ transformOrigin: 'center center' }}
+        className="absolute -inset-[26%] overflow-hidden will-change-transform origin-center"
       >
         <div ref={mapContainerRef} className="w-full h-full" />
         {/* Synced FX Canvas (crisp blue sky strictly to horizon, fallback terrain, hazards, active glare/haze) */}

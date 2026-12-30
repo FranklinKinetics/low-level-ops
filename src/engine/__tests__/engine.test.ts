@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
 import { bearingAndDistanceNm, destinationPoint, projectOnLeg } from '../geo';
+import { buildCameraBasis, latLngToNormMercator, projectWorldPoint } from '../PrairieRenderer3D';
 import { buildLegSpotHeights, getRouteById } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
@@ -276,5 +277,51 @@ describe('Voice PTT & Visual / MSL altitude cues', () => {
     expect(joined).toContain('cow legs');
     expect(joined).toContain('ground rush');
     expect(joined).toContain('window');
+  });
+});
+
+describe('PrairieRenderer3D 6-DOF camera projection', () => {
+  it('keeps the horizon invariant across altitude changes while foreground ground shifts naturally', () => {
+    const at300 = buildCameraBasis({ headingDeg: 0, pitchDeg: 0, bankDeg: 0, altitudeFt: 300, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+    const at500 = buildCameraBasis({ headingDeg: 0, pitchDeg: 0, bankDeg: 0, altitudeFt: 500, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+    const at800 = buildCameraBasis({ headingDeg: 0, pitchDeg: 0, bankDeg: 0, altitudeFt: 800, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+
+    const h300 = projectWorldPoint(at300, 0, 0, -1000000)!;
+    const h500 = projectWorldPoint(at500, 0, 0, -1000000)!;
+    const h800 = projectWorldPoint(at800, 0, 0, -1000000)!;
+    expect(Math.abs(h300.ndcY - h500.ndcY)).toBeLessThan(0.002);
+    expect(Math.abs(h500.ndcY - h800.ndcY)).toBeLessThan(0.002);
+
+    // Foreground ground point 500m ahead drops lower on screen as aircraft climbs
+    const fg300 = projectWorldPoint(at300, 0, 0, -500)!;
+    const fg500 = projectWorldPoint(at500, 0, 0, -500)!;
+    const fg800 = projectWorldPoint(at800, 0, 0, -500)!;
+    expect(fg300.ndcY).toBeGreaterThan(fg500.ndcY);
+    expect(fg500.ndcY).toBeGreaterThan(fg800.ndcY);
+  });
+
+  it('moves horizon down on nose-up pitch and up on nose-down pitch', () => {
+    const level = buildCameraBasis({ headingDeg: 48, pitchDeg: 0, bankDeg: 0, altitudeFt: 500, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+    const noseUp = buildCameraBasis({ headingDeg: 48, pitchDeg: 4, bankDeg: 0, altitudeFt: 500, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+    const noseDn = buildCameraBasis({ headingDeg: 48, pitchDeg: -4, bankDeg: 0, altitudeFt: 500, lookDownDeg: 7, fovYDeg: 48, aspect: 16 / 10 });
+
+    const fx = Math.sin((48 * Math.PI) / 180) * 100000;
+    const fz = -Math.cos((48 * Math.PI) / 180) * 100000;
+    expect(projectWorldPoint(noseUp, fx, 0, fz)!.ndcY).toBeLessThan(projectWorldPoint(level, fx, 0, fz)!.ndcY);
+    expect(projectWorldPoint(noseDn, fx, 0, fz)!.ndcY).toBeGreaterThan(projectWorldPoint(level, fx, 0, fz)!.ndcY);
+  });
+
+  it('raises the right horizon and lowers the left horizon when banking right', () => {
+    const bankR = buildCameraBasis({ headingDeg: 0, pitchDeg: 0, bankDeg: 20, altitudeFt: 500, lookDownDeg: 0, fovYDeg: 48, aspect: 16 / 10 });
+    const leftH = projectWorldPoint(bankR, -20000, 0, -50000)!;
+    const rightH = projectWorldPoint(bankR, 20000, 0, -50000)!;
+    expect(rightH.ndcY).toBeGreaterThan(0);
+    expect(leftH.ndcY).toBeLessThan(0);
+
+    const m = latLngToNormMercator(50.435, -105.51);
+    expect(m.nx).toBeGreaterThan(0.2);
+    expect(m.nx).toBeLessThan(0.21);
+    expect(m.ny).toBeGreaterThan(0.33);
+    expect(m.ny).toBeLessThan(0.34);
   });
 });

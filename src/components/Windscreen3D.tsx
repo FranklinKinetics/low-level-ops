@@ -1,7 +1,11 @@
-import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, EyeOff, Mic, Radio } from 'lucide-react';
-import { destinationPoint } from '../engine/geo';
+import {
+  buildCameraBasis,
+  PrairieRenderer3D,
+  projectWorldPoint,
+  type CameraBasis,
+} from '../engine/PrairieRenderer3D';
 import { angleDiffDeg } from '../engine/ScoringEngine';
 import type { SimEngine } from '../engine/SimEngine';
 import type { SimSnapshot, WindscreenHazard } from '../engine/types';
@@ -20,8 +24,26 @@ interface HazardHitbox {
   r: number;
 }
 
+const DEG2RAD = Math.PI / 180;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function ndcToScreen(ndcX: number, ndcY: number, w: number, h: number): { x: number; y: number } {
+  return {
+    x: (ndcX * 0.5 + 0.5) * w,
+    y: (0.5 - ndcY * 0.5) * h,
+  };
+}
+
+/** Convert horizontal bearing/distance from aircraft into local world meters (+X=East, -Z=North). */
+function bearingDistToLocalXZ(bearingDeg: number, distM: number): { x: number; z: number } {
+  const rad = bearingDeg * DEG2RAD;
+  return {
+    x: Math.sin(rad) * distM,
+    z: -Math.cos(rad) * distM,
+  };
 }
 
 export function Windscreen3D({
@@ -30,10 +52,9 @@ export function Windscreen3D({
   onAcknowledgeHazard,
   onReturnOutside,
 }: Windscreen3DProps) {
-  const worldRef = useRef<HTMLDivElement | null>(null);
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fxCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<PrairieRenderer3D | null>(null);
   const hitboxesRef = useRef<HazardHitbox[]>([]);
   const smoothPitchRef = useRef(0);
   const smoothBankRef = useRef(0);
@@ -43,89 +64,32 @@ export function Windscreen3D({
   const smoothHdgRef = useRef(0);
   const cameraInitRef = useRef(false);
   const lastRafMsRef = useRef(0);
-  const [mapReady, setMapReady] = useState(false);
-  const [mapFailed, setMapFailed] = useState(false);
+  const tilesLiveRef = useRef(false);
+  const [tilesLive, setTilesLive] = useState(false);
+  const [webglFailed, setWebglFailed] = useState(false);
 
-  // Initialize MapLibre GL JS 3D Satellite Free Camera (constant pitch prevents sky haze-out)
+  // Initialize zero-dependency 6-DOF WebGL prairie renderer
   useEffect(() => {
-    const container = mapContainerRef.current;
-    if (!container) return;
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas) return;
 
-    let map: maplibregl.Map | null = null;
+    let renderer: PrairieRenderer3D | null = null;
     try {
-      const s = engine.getSnapshot();
-      map = new maplibregl.Map({
-        container,
-        interactive: false,
-        attributionControl: false,
-        fadeDuration: 0,
-        maxPitch: 85,
-        minZoom: 8,
-        maxZoom: 18,
-        style: {
-          version: 8,
-          sources: {
-            esriSat: {
-              type: 'raster',
-              tiles: [
-                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-              ],
-              tileSize: 256,
-              maxzoom: 17,
-              attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
-            },
-          },
-          layers: [
-            {
-              id: 'sky-bg',
-              type: 'background',
-              paint: { 'background-color': '#c8dce6' },
-            },
-            {
-              id: 'sat-layer',
-              type: 'raster',
-              source: 'esriSat',
-              paint: {
-                'raster-resampling': 'linear',
-                'raster-saturation': 0.04,
-                'raster-contrast': 0.06,
-                'raster-brightness-min': 0.06,
-              },
-            },
-          ],
-        },
-        center: [s.lng, s.lat],
-        zoom: 14.8,
-        pitch: 76,
-        bearing: s.headingDeg,
-      });
-
-      map.on('load', () => {
-        setMapReady(true);
-      });
-
-      map.on('error', () => {
-        // Keep trying tiles silently; only fall back if WebGL itself died
-      });
-
-      mapRef.current = map;
+      renderer = new PrairieRenderer3D(glCanvas);
+      rendererRef.current = renderer;
     } catch {
-      setMapFailed(true);
+      setWebglFailed(true);
     }
 
     return () => {
-      mapRef.current = null;
-      if (map) {
-        try {
-          map.remove();
-        } catch {
-          // Ignore cleanup errors
-        }
+      rendererRef.current = null;
+      if (renderer) {
+        renderer.dispose();
       }
     };
-  }, [engine]);
+  }, []);
 
-  // 60fps camera sync + FX canvas (hazards, visual denial, fallback prairie terrain)
+  // Unified 60fps 6-DOF WebGL render + 3D-projected FX overlay (TAD line, Lookout Hazards, active denial)
   useEffect(() => {
     let rafId = 0;
 
@@ -137,7 +101,7 @@ export function Windscreen3D({
           : 1 / 60;
       lastRafMsRef.current = now;
 
-      // Smooth 60fps attitude, altitude, position & heading interpolation (eliminates 10Hz engine stepping)
+      // Smooth 60fps interpolation of attitude, altitude, position, and heading
       if (
         !cameraInitRef.current ||
         Math.abs(snap.lat - smoothLatRef.current) > 0.05 ||
@@ -162,41 +126,10 @@ export function Windscreen3D({
         smoothHdgRef.current += angleDiffDeg(snap.headingDeg, smoothHdgRef.current) * posAlpha;
       }
 
-      // 1. Update rigid exterior world transform (subtle realistic ±30px max pitch shift)
-      if (worldRef.current) {
-        const pitchPx = smoothPitchRef.current * 5.5;
-        const bankDeg = -smoothBankRef.current * 0.65;
-        worldRef.current.style.transform = `translate3d(0, ${pitchPx.toFixed(2)}px, 0) rotate(${bankDeg.toFixed(2)}deg)`;
-      }
-
-      // 2. Update MapLibre 3D Camera (constant pitch=76 hides far tile-cull boundary completely behind sky!)
-      const map = mapRef.current;
-      if (map && map.isStyleLoaded()) {
-        try {
-          const altFt = Math.max(180, smoothAltRef.current);
-          const lookAheadNm = clamp(0.55 * (altFt / 500), 0.28, 1.05);
-          const target = destinationPoint(
-            { lat: smoothLatRef.current, lng: smoothLngRef.current },
-            smoothHdgRef.current,
-            lookAheadNm,
-          );
-          const zoom = clamp(15.0 - Math.log2(altFt / 500) * 1.1, 13.4, 16.6);
-          map.jumpTo({
-            center: [target.lng, target.lat],
-            zoom,
-            pitch: 76,
-            bearing: smoothHdgRef.current,
-          });
-        } catch {
-          // Ignore transient resize/camera errors
-        }
-      }
-
-      // 3. Sync FX Overlay Canvas (inside worldRef so sky + terrain + hazards move rigidly together)
       const canvas = fxCanvasRef.current;
       if (canvas) {
-        const w = Math.max(300, Math.floor(canvas.offsetWidth || canvas.clientWidth));
-        const h = Math.max(200, Math.floor(canvas.offsetHeight || canvas.clientHeight));
+        const w = Math.max(300, Math.floor(canvas.clientWidth || 300));
+        const h = Math.max(200, Math.floor(canvas.clientHeight || 200));
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
         if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
@@ -204,206 +137,189 @@ export function Windscreen3D({
           canvas.height = h * dpr;
         }
 
+        const lookDownDeg = h < 440 ? 10.5 : 7.0;
+        const basis: CameraBasis = buildCameraBasis({
+          headingDeg: smoothHdgRef.current,
+          pitchDeg: smoothPitchRef.current,
+          bankDeg: smoothBankRef.current,
+          altitudeFt: smoothAltRef.current,
+          lookDownDeg,
+          fovYDeg: 48,
+          aspect: w / h,
+        });
+
+        // 1. Render unified WebGL sky + infinite prairie + Esri z=12/z=14 satellite tiles
+        const renderer = rendererRef.current;
+        if (renderer && !webglFailed) {
+          const { loadedTileCount } = renderer.render(
+            basis,
+            smoothLatRef.current,
+            smoothLngRef.current,
+            now,
+          );
+          if (loadedTileCount > 0 && !tilesLiveRef.current) {
+            tilesLiveRef.current = true;
+            setTilesLive(true);
+          }
+        }
+
+        // 2. Render 2D FX Overlay locked to the EXACT same 3D CameraBasis
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
 
-          // Solid sky horizon hides MapLibre's far tile-cull edge completely (zero pop-in glitching!)
-          const horizonY = h * 0.385;
-          const leg = snap.route.legs[snap.legNumber - 1];
+          // Automatic 2D procedural prairie fallback if WebGL is unavailable
+          if (webglFailed || !renderer) {
+            const hPt = bearingDistToLocalXZ(smoothHdgRef.current, 100000);
+            const projH = projectWorldPoint(basis, hPt.x, 0, hPt.z);
+            const horizonY = projH ? ndcToScreen(projH.ndcX, projH.ndcY, w, h).y : h * 0.36;
 
-          // Crisp daytime Saskatchewan sky strictly above horizon + clean 20px atmospheric feather
-          const sky = ctx.createLinearGradient(0, h * 0.14, 0, horizonY);
-          sky.addColorStop(0, '#2f6fb8');
-          sky.addColorStop(0.58, '#6fa8d8');
-          sky.addColorStop(1, '#c8dce6');
-          ctx.fillStyle = sky;
-          ctx.fillRect(0, 0, w, horizonY);
+            const sky = ctx.createLinearGradient(0, 0, 0, Math.max(10, horizonY));
+            sky.addColorStop(0, '#2b6cb5');
+            sky.addColorStop(0.62, '#6da6d8');
+            sky.addColorStop(1, '#cfe0e8');
+            ctx.fillStyle = sky;
+            ctx.fillRect(0, 0, w, Math.max(0, horizonY));
 
-          const blend = ctx.createLinearGradient(0, horizonY, 0, horizonY + 20);
-          blend.addColorStop(0, 'rgba(200, 220, 230, 1)');
-          blend.addColorStop(1, 'rgba(200, 220, 230, 0)');
-          ctx.fillStyle = blend;
-          ctx.fillRect(0, horizonY, w, 20);
-
-          // Procedural Saskatchewan prairie fallback if WebGL failed or style hasn't loaded yet
-          if (mapFailed || !mapReady) {
-            ctx.save();
-            ctx.translate(w / 2, horizonY);
-            const gGrad = ctx.createLinearGradient(0, 0, 0, h - horizonY + 60);
-            gGrad.addColorStop(0, '#8a9670');
-            gGrad.addColorStop(0.28, '#637350');
+            const gGrad = ctx.createLinearGradient(0, Math.max(0, horizonY), 0, h);
+            gGrad.addColorStop(0, '#9aa882');
+            gGrad.addColorStop(0.35, '#637350');
             gGrad.addColorStop(1, '#3f4d34');
             ctx.fillStyle = gGrad;
-            ctx.fillRect(-w * 0.85, 0, w * 1.7, h * 0.95);
-
-            const heightScale = clamp(500 / Math.max(220, snap.altitudeFt), 0.55, 2.25);
-            const groundH = Math.max(80, h - horizonY);
-            const hdgOffset = angleDiffDeg(snap.plannedTrackDeg, snap.headingDeg) * 5;
-            const proj = (lat: number, distNm: number) => {
-              const p = 1 / ((Math.max(0.16, distNm) * 0.85 + 0.3) / heightScale);
-              return {
-                x: lat * w * 0.56 * p + hdgOffset * (1 - Math.min(1, p) * 0.25),
-                y: groundH * Math.min(1.35, p * 0.55),
-                s: p,
-              };
-            };
-
-            const colors = ['#5d6847', '#7b6f47', '#425238', '#686b4d', '#544e39'];
-            const tileLen = 0.75;
-            const baseIdx = Math.floor(snap.legDistanceNm / tileLen);
-            for (let ti = 0; ti < 8; ti++) {
-              const tIdx = baseIdx + ti;
-              const tN = Math.max(0.16, tIdx * tileLen - snap.legDistanceNm);
-              const tF = Math.min(6.0, (tIdx + 1) * tileLen - snap.legDistanceNm);
-              if (tF < 0.2 || tN > 5.8) continue;
-              for (let lane = -4; lane <= 3; lane++) {
-                const a = proj(lane * 0.55, tN);
-                const b = proj((lane + 1) * 0.55, tN);
-                const c = proj((lane + 1) * 0.55, tF);
-                const d = proj(lane * 0.55, tF);
-                const hash = Math.abs(Math.imul(tIdx + 17, 31) + (lane + 5) * 13);
-                ctx.fillStyle = colors[hash % colors.length];
-                ctx.beginPath();
-                ctx.moveTo(a.x, a.y);
-                ctx.lineTo(b.x, b.y);
-                ctx.lineTo(c.x, c.y);
-                ctx.lineTo(d.x, d.y);
-                ctx.closePath();
-                ctx.fill();
-              }
-            }
-            ctx.restore();
+            ctx.fillRect(0, Math.max(0, horizonY), w, h - Math.max(0, horizonY));
           }
 
-          // Subtle cross-check waypoint cue at horizon edge (never cheats exact target)
-          const groundH = Math.max(90, h - horizonY);
-          const heightScale = clamp(500 / Math.max(220, snap.altitudeFt), 0.55, 2.25);
-          const proj = (lateral: number, distAheadNm: number) => {
-            const z = Math.max(0.18, distAheadNm);
-            const persp = 1 / ((z * 0.85 + 0.3) / heightScale);
-            const x = lateral * w * 0.56 * persp;
-            const y = groundH * Math.min(1.25, persp * 0.55);
-            return { x, y, scale: persp };
-          };
+          const leg = snap.route.legs[snap.legNumber - 1];
 
-          // Subtle translucent cyan TAD hint during first 3 NM (aligned to track, no cheating map dot)
+          // Subtle 3D-projected cyan TAD departure line during first 2.8 NM
           if (snap.legDistanceNm < 2.8 && snap.focusZone === 'outside') {
-            ctx.save();
-            ctx.translate(w / 2, horizonY);
-            const hdgErrPx = angleDiffDeg(snap.plannedTrackDeg, snap.headingDeg) * 5.2;
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-            ctx.lineWidth = 2;
-            ctx.setLineDash([7, 7]);
-            ctx.beginPath();
-            ctx.moveTo(hdgErrPx * 0.3, 18);
-            ctx.lineTo(hdgErrPx * 0.9, groundH * 0.72);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(11, 14, 17, 0.72)';
-            ctx.fillRect(-94, 4, 188, 16);
-            ctx.fillStyle = '#38BDF8';
-            ctx.font = '600 9.5px "JetBrains Mono", monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(`TAD: ${leg.tadFeature.name.toUpperCase()}`, 0, 15);
-            ctx.restore();
+            const nearXZ = bearingDistToLocalXZ(snap.plannedTrackDeg, 450);
+            const farXZ = bearingDistToLocalXZ(snap.plannedTrackDeg, 5200);
+            const pNear = projectWorldPoint(basis, nearXZ.x, 0, nearXZ.z);
+            const pFar = projectWorldPoint(basis, farXZ.x, 0, farXZ.z);
+            if (pNear && pFar) {
+              const sNear = ndcToScreen(pNear.ndcX, pNear.ndcY, w, h);
+              const sFar = ndcToScreen(pFar.ndcX, pFar.ndcY, w, h);
+              ctx.save();
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+              ctx.lineWidth = 2.2;
+              ctx.setLineDash([8, 8]);
+              ctx.beginPath();
+              ctx.moveTo(sNear.x, sNear.y);
+              ctx.lineTo(sFar.x, sFar.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              ctx.fillStyle = 'rgba(11, 14, 17, 0.78)';
+              ctx.fillRect(sFar.x - 102, sFar.y - 18, 204, 16);
+              ctx.fillStyle = '#38BDF8';
+              ctx.font = '600 9.5px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`TAD: ${leg.tadFeature.name.toUpperCase()}`, sFar.x, sFar.y - 7);
+              ctx.restore();
+            }
           }
 
-          // Clickable Lookout Hazards (Towers, Crossing Traffic, Bird Flocks)
+          // Clickable 3D-projected Lookout Hazards (Towers, Crossing Traffic, Bird Flocks)
           const nextHitboxes: HazardHitbox[] = [];
           const blinkOn = Math.floor(performance.now() / 220) % 2 === 0;
-          ctx.save();
-          ctx.translate(w / 2, horizonY);
+          const rightRad = (smoothHdgRef.current + 90) * DEG2RAD;
+          const fwdRad = smoothHdgRef.current * DEG2RAD;
 
           for (const hz of snap.activeHazards as WindscreenHazard[]) {
             if (hz.missed) continue;
             const totalDur = Math.max(1, hz.passAt - hz.spawnedAt);
             const progress = clamp((snap.legSimTime - hz.spawnedAt) / totalDur, 0, 1);
-            const distAhead = 3.8 * (1 - progress) + 0.35;
-            const p = proj(hz.xOffset, distAhead);
+            const distM = (3.4 * (1 - progress) + 0.38) * 1852;
+            const latOffsetM = hz.xOffset * distM * 0.42;
+
+            const wx = Math.sin(fwdRad) * distM + Math.sin(rightRad) * latOffsetM;
+            const wz = -Math.cos(fwdRad) * distM - Math.cos(rightRad) * latOffsetM;
+            const pBase = projectWorldPoint(basis, wx, 0, wz);
+            if (!pBase) continue;
+
+            const sBase = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
             const size = 14 + progress * 24;
-            const screenX = w / 2 + p.x;
-            const screenY = horizonY + p.y - size * 0.8;
+            const topAltM = hz.kind === 'tower' ? 110 : 145;
+            const pTop = projectWorldPoint(basis, wx, topAltM, wz);
+            const sTop = pTop ? ndcToScreen(pTop.ndcX, pTop.ndcY, w, h) : { x: sBase.x, y: sBase.y - size * 1.6 };
 
             if (hz.kind === 'tower') {
               ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#EF4444';
               ctx.lineWidth = 2.6;
               ctx.beginPath();
-              ctx.moveTo(p.x, p.y);
-              ctx.lineTo(p.x, p.y - size * 1.9);
+              ctx.moveTo(sBase.x, sBase.y);
+              ctx.lineTo(sTop.x, sTop.y);
               ctx.stroke();
+              const midX = (sBase.x + sTop.x) / 2;
+              const midY = (sBase.y + sTop.y) / 2;
               ctx.beginPath();
-              ctx.moveTo(p.x - size * 0.35, p.y - size * 1.2);
-              ctx.lineTo(p.x + size * 0.35, p.y - size * 1.2);
+              ctx.moveTo(midX - size * 0.35, midY);
+              ctx.lineTo(midX + size * 0.35, midY);
               ctx.stroke();
               if (hz.acknowledged || blinkOn) {
                 ctx.fillStyle = hz.acknowledged ? '#10B981' : '#EF4444';
                 ctx.beginPath();
-                ctx.arc(p.x, p.y - size * 1.95, hz.acknowledged ? 4 : 6.5, 0, Math.PI * 2);
+                ctx.arc(sTop.x, sTop.y, hz.acknowledged ? 4 : 6.5, 0, Math.PI * 2);
                 ctx.fill();
               }
             } else if (hz.kind === 'traffic') {
               ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#F59E0B';
-              ctx.lineWidth = 2.5;
-              const ty = p.y - size * 1.15;
+              ctx.lineWidth = 2.6;
               ctx.beginPath();
-              ctx.moveTo(p.x - size * 0.78, ty);
-              ctx.lineTo(p.x + size * 0.78, ty);
-              ctx.moveTo(p.x, ty - size * 0.35);
-              ctx.lineTo(p.x, ty + size * 0.3);
+              ctx.moveTo(sTop.x - size * 0.78, sTop.y);
+              ctx.lineTo(sTop.x + size * 0.78, sTop.y);
+              ctx.moveTo(sTop.x, sTop.y - size * 0.35);
+              ctx.lineTo(sTop.x, sTop.y + size * 0.3);
               ctx.stroke();
             } else {
               ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#F59E0B';
               ctx.lineWidth = 2.2;
-              const by = p.y - size * 1.05;
               for (const ox of [-14, 0, 12, -7, 7]) {
                 const oy = Math.abs(ox) * 0.35;
                 ctx.beginPath();
-                ctx.moveTo(p.x + ox - 5, by + oy - 2);
-                ctx.lineTo(p.x + ox, by + oy + 2);
-                ctx.lineTo(p.x + ox + 5, by + oy - 2);
+                ctx.moveTo(sTop.x + ox - 5, sTop.y + oy - 2);
+                ctx.lineTo(sTop.x + ox, sTop.y + oy + 2);
+                ctx.lineTo(sTop.x + ox + 5, sTop.y + oy - 2);
                 ctx.stroke();
               }
             }
 
             if (!hz.acknowledged) {
-              const ry = p.y - size * 1.0;
+              const cx = hz.kind === 'tower' ? (sBase.x + sTop.x) / 2 : sTop.x;
+              const cy = hz.kind === 'tower' ? (sBase.y + sTop.y) / 2 : sTop.y;
               ctx.strokeStyle = hz.kind === 'tower' ? '#EF4444' : '#F59E0B';
               ctx.lineWidth = 1.6;
               ctx.beginPath();
-              ctx.arc(p.x, ry, size * 0.95, 0, Math.PI * 2);
+              ctx.arc(cx, cy, size * 0.95, 0, Math.PI * 2);
               ctx.stroke();
 
               ctx.fillStyle = 'rgba(11,14,17,0.88)';
-              ctx.fillRect(p.x - 70, ry + size * 0.95 + 3, 140, 16);
+              ctx.fillRect(cx - 70, cy + size * 0.95 + 3, 140, 16);
               ctx.fillStyle = hz.kind === 'tower' ? '#FCA5A5' : '#FCD34D';
               ctx.font = '700 9.5px "JetBrains Mono", monospace';
               ctx.textAlign = 'center';
-              ctx.fillText(`SPOT: ${hz.label}`, p.x, ry + size * 0.95 + 14);
+              ctx.fillText(`SPOT: ${hz.label}`, cx, cy + size * 0.95 + 14);
 
               nextHitboxes.push({
                 id: hz.id,
-                x: screenX,
-                y: screenY,
+                x: cx,
+                y: cy,
                 r: Math.max(40, size * 1.4),
               });
             }
           }
           hitboxesRef.current = nextHitboxes;
-          ctx.restore();
 
-          // Visual Denial Overlays (Sun Glare / Weather Haze)
+          // Visual Denial Overlays (Sun Glare / Weather Haze — ONLY when chaos denial event is active!)
           if (snap.visualDenial?.active && !snap.visualDenial.resolvedByFallback) {
+            const hPt = bearingDistToLocalXZ(smoothHdgRef.current, 100000);
+            const projH = projectWorldPoint(basis, hPt.x, 0, hPt.z);
+            const hy = projH ? clamp(ndcToScreen(projH.ndcX, projH.ndcY, w, h).y, 0, h) : h * 0.36;
+
             if (snap.visualDenial.kind === 'glare') {
-              const glare = ctx.createRadialGradient(
-                w * 0.56,
-                horizonY + 12,
-                18,
-                w * 0.56,
-                horizonY + 24,
-                w * 0.45,
-              );
+              const glare = ctx.createRadialGradient(w * 0.56, hy + 12, 18, w * 0.56, hy + 24, w * 0.45);
               glare.addColorStop(0, 'rgba(255, 247, 205, 0.93)');
               glare.addColorStop(0.35, 'rgba(254, 215, 130, 0.65)');
               glare.addColorStop(0.75, 'rgba(251, 191, 36, 0.18)');
@@ -411,12 +327,12 @@ export function Windscreen3D({
               ctx.fillStyle = glare;
               ctx.fillRect(0, 0, w, h);
             } else {
-              const haze = ctx.createLinearGradient(0, horizonY - 40, 0, h);
+              const haze = ctx.createLinearGradient(0, hy - 40, 0, h);
               haze.addColorStop(0, 'rgba(180, 192, 204, 0.58)');
               haze.addColorStop(0.5, 'rgba(170, 182, 194, 0.78)');
               haze.addColorStop(1, 'rgba(118, 130, 144, 0.48)');
               ctx.fillStyle = haze;
-              ctx.fillRect(0, horizonY - 40, w, h - (horizonY - 40));
+              ctx.fillRect(0, hy - 40, w, h - (hy - 40));
             }
           }
         }
@@ -427,7 +343,7 @@ export function Windscreen3D({
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [engine, mapReady, mapFailed]);
+  }, [engine, webglFailed]);
 
   const headsDown = snapshot.focusZone !== 'outside';
   const isVisualAlt = snapshot.altitudeMode === 'visual';
@@ -463,21 +379,21 @@ export function Windscreen3D({
       id="windscreen-3d"
       aria-label="CT-156 Harvard II Forward Windscreen"
       onClick={handleClickWindscreen}
-      className="absolute inset-0 w-full h-full overflow-hidden bg-[#c8dce6] select-none cursor-crosshair"
+      className="absolute inset-0 w-full h-full overflow-hidden bg-[#cfe0e8] select-none cursor-crosshair"
     >
-      {/* Unified rigid exterior world stage: pitch translates vertically, bank rolls cleanly (zero sky haze-out!) */}
-      <div
-        ref={worldRef}
-        className="absolute -inset-[26%] overflow-hidden will-change-transform origin-center"
-      >
-        <div ref={mapContainerRef} className="w-full h-full" />
-        {/* Synced FX Canvas (crisp blue sky strictly to horizon, fallback terrain, hazards, active glare/haze) */}
-        <canvas
-          ref={fxCanvasRef}
-          id="windscreen-canvas"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        />
-      </div>
+      {/* Layer 1: Dedicated 6-DOF WebGL Sky + Esri Satellite Prairie Renderer (zero horizon glitches!) */}
+      <canvas
+        ref={glCanvasRef}
+        id="windscreen-gl"
+        className="absolute inset-0 w-full h-full"
+      />
+
+      {/* Layer 2: 3D-Projected 2D FX Overlay (TAD line, Lookout Hazards, active denial, 2D fallback) */}
+      <canvas
+        ref={fxCanvasRef}
+        id="windscreen-canvas"
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
 
       {/* Low Altitude / Instructor Warning (always visible in peripheral view) */}
       {criticalAlt && (
@@ -589,7 +505,7 @@ export function Windscreen3D({
 
       {/* Attribution */}
       <div className="absolute bottom-1 right-2 text-[9px] font-mono text-white/65 pointer-events-none z-10">
-        {mapFailed || !mapReady ? 'Procedural Prairie Fallback' : 'Imagery © Esri, Maxar'}
+        {webglFailed ? 'Procedural Prairie Fallback' : tilesLive ? 'Imagery © Esri, Maxar' : 'Loading Esri Imagery...'}
       </div>
     </section>
   );

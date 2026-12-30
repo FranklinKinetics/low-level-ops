@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { setCt156Level } from './ooda/ui-kit/ct156-blender.js';
 import {
   aimCockpitCamera,
-  cockpitFovDeg,
   createCockpitMount,
   CT156_FT_PER_UNIT,
 } from './ooda/ui-kit/ct156-cockpit.js';
@@ -12,7 +11,18 @@ import {
   setControls,
   setPropStopped,
 } from './ooda/ui-kit/ct156-model.js';
+import {
+  getCockpitFovDeg,
+  getEffectiveDpr,
+  isMobileDevice,
+  type CockpitDetail,
+  type Ct156PickResult,
+  type SharedCameraFrame,
+} from './cockpitFov';
 import type { SimSnapshot } from '../engine/types';
+
+export type { CockpitDetail, Ct156PickResult, SharedCameraFrame };
+export { getCockpitFovDeg };
 
 export interface Ct156EngineHud {
   torquePct?: number;
@@ -61,33 +71,9 @@ export interface Ct156CockpitHud {
 
 type Ct156CockpitMount = ReturnType<typeof createCockpitMount>;
 
-export interface SharedCameraFrame {
-  headingDeg: number;
-  pitchDeg: number;
-  bankDeg: number;
-  altitudeFt: number;
-  lookYawDeg: number;
-  lookPitchDeg: number;
-  fovYDeg: number;
-  zoomed: boolean;
-  width: number;
-  height: number;
-  nowMs: number;
-  snapshot: SimSnapshot;
-}
-
-export interface Ct156PickResult {
-  hitPanel: boolean;
-  screenKey: string | null;
-}
-
 const DEG2RAD = Math.PI / 180;
 const SUN_AZ_DEG = 215; // warm late-afternoon Saskatchewan sun
 const SUN_EL_DEG = 34;
-
-export function getCockpitFovDeg(width: number, height: number, zoomed = false): number {
-  return cockpitFovDeg(width, height, zoomed);
-}
 
 function formatChronometer(snap: SimSnapshot): { clockText: string; clockPreIp: boolean } {
   if (!snap.ipCrossed && snap.preIpRemainingSec > 0.05) {
@@ -192,28 +178,32 @@ export class Ct156CockpitScene {
   private readonly worldSun: THREE.Vector3;
   private readonly invQuat = new THREE.Quaternion();
   private readonly euler = new THREE.Euler();
+  private lastRoll = NaN;
+  private lastPitch = NaN;
   private lastW = 0;
   private lastH = 0;
   private lastNowMs = 0;
   private propAngle = 0;
   private disposed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, detail: CockpitDetail = 'detailed') {
     this.canvas = canvas;
     setCt156Level('performance');
 
     const isSoftware = detectSoftwareWebGL();
+    const isMobile = isMobileDevice();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: !isSoftware,
-      logarithmicDepthBuffer: true,
+      antialias: !isSoftware && !isMobile,
+      logarithmicDepthBuffer: false,
+      powerPreference: 'high-performance',
     });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(getEffectiveDpr());
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.15, 400_000);
+    this.camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.15, 60);
 
     // Daylight sky fill + warm prairie sun (matches ooda-loop traffic lighting rig)
     this.hemi = new THREE.HemisphereLight('#a8ccf2', '#5c4d38', 0.48);
@@ -229,7 +219,7 @@ export class Ct156CockpitScene {
     this.sun.position.copy(this.worldSun).multiplyScalar(1000);
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
-    // CT-156 Harvard II airframe + front cockpit (performance pack)
+    // CT-156 Harvard II airframe + front cockpit (procedural exterior, optional GLB cockpit)
     this.shipRoot = createCt156Model(THREE, {
       paint: 'harvard',
       number: 156101,
@@ -252,7 +242,9 @@ export class Ct156CockpitScene {
     this.mount = createCockpitMount(THREE, {
       doc: document,
       liveEngine: true,
-      onTextureReady: null,
+      useGlb: detail === 'detailed',
+      mobile: isMobile,
+      onTextureReady: () => {},
     });
     this.mount.mount(this.shipRoot, 'front');
   }
@@ -295,12 +287,22 @@ export class Ct156CockpitScene {
       }
     }
 
-    // Animate control surfaces slightly with bank/pitch
-    setControls(this.shipRoot, {
-      roll: Math.max(-1, Math.min(1, frame.bankDeg / 35)),
-      pitch: Math.max(-1, Math.min(1, frame.pitchDeg / 12)),
-      flaps: 'UP',
-    });
+    // Animate control surfaces only when attitude changed noticeably
+    const rollNorm = Math.max(-1, Math.min(1, frame.bankDeg / 35));
+    const pitchNorm = Math.max(-1, Math.min(1, frame.pitchDeg / 12));
+    if (
+      !Number.isFinite(this.lastRoll) ||
+      Math.abs(rollNorm - this.lastRoll) > 0.004 ||
+      Math.abs(pitchNorm - this.lastPitch) > 0.004
+    ) {
+      this.lastRoll = rollNorm;
+      this.lastPitch = pitchNorm;
+      setControls(this.shipRoot, {
+        roll: rollNorm,
+        pitch: pitchNorm,
+        flaps: 'UP',
+      });
+    }
 
     // Align camera with PrairieRenderer3D:
     // PrairieRenderer3D uses +lookYawDeg = RIGHT, ct156-cockpit uses +yawDeg = LEFT.
@@ -312,8 +314,11 @@ export class Ct156CockpitScene {
       height: h,
       zoomed: frame.zoomed,
       near: 0.15,
-      far: 400_000,
     });
+    if (this.camera.far !== 60) {
+      this.camera.far = 60;
+      this.camera.updateProjectionMatrix();
+    }
 
     const hud = buildCockpitHud(frame.snapshot);
     this.mount.update(hud, frame.nowMs, this.camera);

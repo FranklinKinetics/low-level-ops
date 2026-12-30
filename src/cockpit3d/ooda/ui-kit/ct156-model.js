@@ -1088,9 +1088,8 @@ const notifyKit = (kit) => { for (const fn of kit.readyListeners) fn(); };
 
 /** Loads the files at the kit's level: the shapes and the pictures (an unpinned kit drops an in-flight load if the shared level changes). */
 function attachFiles(kit) {
-  attachExterior(kit);
-  attachGear(kit);
-  attachPilots(kit);
+  // LOW-LEVEL OPS lean-out: use built-in procedural exterior/wings/prop/canopy (0 KB download, 0 MikkTSpace WASM freeze).
+  void kit;
 }
 
 function attachExterior(kit) {

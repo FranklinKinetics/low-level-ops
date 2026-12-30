@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RadioAudio } from './audio/RadioAudio';
 import { parseVoiceCommand, VoicePTTController } from './audio/VoicePTT';
-import { Cockpit3D } from './components/Cockpit3D';
 import { DebriefScreen } from './components/DebriefScreen';
 import { FlightControls } from './components/FlightControls';
 import { PreFlightScreen } from './components/PreFlightScreen';
 import { TopBar } from './components/TopBar';
-import { VfrMapSheet } from './components/VfrMapSheet';
 import { Windscreen3D } from './components/Windscreen3D';
 import { WorkflowStrip } from './components/WorkflowStrip';
-import type { Ct156PickResult, SharedCameraFrame } from './cockpit3d/Ct156CockpitScene';
+import {
+  getDefaultCockpitDetail,
+  type CockpitDetail,
+  type Ct156PickResult,
+  type SharedCameraFrame,
+} from './cockpit3d/cockpitFov';
 import { getRouteById, pickRandomRoute } from './engine/routes';
 import { SimEngine } from './engine/SimEngine';
 import type {
@@ -23,6 +26,9 @@ import type {
   TimeCompression,
 } from './engine/types';
 
+const Cockpit3D = lazy(() => import('./components/Cockpit3D'));
+const VfrMapSheet = lazy(() => import('./components/VfrMapSheet'));
+
 export default function App() {
   const audioRef = useRef<RadioAudio | null>(null);
   if (!audioRef.current) {
@@ -32,6 +38,7 @@ export default function App() {
   const engine = useMemo(() => new SimEngine(), []);
   const [snap, setSnap] = useState<SimSnapshot>(() => engine.getSnapshot());
   const [selectedRouteId, setSelectedRouteId] = useState<string>('random');
+  const [cockpitDetail, setCockpitDetail] = useState<CockpitDetail>(() => getDefaultCockpitDetail());
   const [lookYawDeg, setLookYawDeg] = useState(0);
   const [lookPitchDeg, setLookPitchDeg] = useState(0);
   const [zoomed, setZoomed] = useState(false);
@@ -454,6 +461,7 @@ export default function App() {
         timeCompression={snap.timeCompression}
         inputMode={snap.inputMode}
         altitudeMode={snap.altitudeMode}
+        cockpitDetail={cockpitDetail}
         selectedRouteId={selectedRouteId}
         voiceSupported={voiceSupported}
         onSelectDifficulty={(d) => engine.configurePreFlight({ difficulty: d })}
@@ -464,6 +472,7 @@ export default function App() {
         onSelectAltitudeMode={(a: AltitudeMode) =>
           engine.configurePreFlight({ altitudeMode: a })
         }
+        onSelectCockpitDetail={setCockpitDetail}
         onSelectRoute={(id) => {
           setSelectedRouteId(id);
           if (id !== 'random') {
@@ -539,18 +548,21 @@ export default function App() {
           onReturnOutside={handleRecenterLook}
         />
 
-        {/* Layer 2: True 3D Three.js CT-156 Harvard II Cockpit & Airframe (synced single-RAF) */}
-        <Cockpit3D
-          snapshot={snap}
-          renderCallbackRef={cockpitRenderRef}
-          pickCallbackRef={cockpitPickRef}
-          onReturnOutside={handleRecenterLook}
-          onTriggerHack={() => engine.triggerHack()}
-          onCompleteGs={(mode) => engine.completeGsCheck(mode)}
-          onCheckGauge={(k) => engine.checkSystemsGauge(k)}
-          onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
-          onRespondRadio={(action) => engine.respondRadio(action)}
-        />
+        {/* Layer 2: True 3D Three.js CT-156 Harvard II Cockpit & Airframe (lazy-loaded) */}
+        <Suspense fallback={null}>
+          <Cockpit3D
+            snapshot={snap}
+            cockpitDetail={cockpitDetail}
+            renderCallbackRef={cockpitRenderRef}
+            pickCallbackRef={cockpitPickRef}
+            onReturnOutside={handleRecenterLook}
+            onTriggerHack={() => engine.triggerHack()}
+            onCompleteGs={(mode) => engine.completeGsCheck(mode)}
+            onCheckGauge={(k) => engine.checkSystemsGauge(k)}
+            onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
+            onRespondRadio={(action) => engine.respondRadio(action)}
+          />
+        </Suspense>
 
         {/* Minimal Single-Pill Sequential Workflow Guide (Gates 1 → 8) */}
         <WorkflowStrip
@@ -581,16 +593,20 @@ export default function App() {
           onPttStop={() => voiceRef.current?.stop()}
         />
 
-        {/* Layer 4: Compact Held-Up VFR Map & Paper Flow Card */}
-        <VfrMapSheet
-          snapshot={snap}
-          onClose={handleRecenterLook}
-          onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
-          onAdvanceTp={(item) => engine.advanceTpBrief(item)}
-          onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>
-            engine.advanceNextLegPrep(item)
-          }
-        />
+        {/* Layer 4: Compact Held-Up VFR Map & Paper Flow Card (lazy-loaded on first open) */}
+        {snap.focusZone === 'map' && (
+          <Suspense fallback={null}>
+            <VfrMapSheet
+              snapshot={snap}
+              onClose={handleRecenterLook}
+              onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
+              onAdvanceTp={(item) => engine.advanceTpBrief(item)}
+              onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>
+                engine.advanceNextLegPrep(item)
+              }
+            />
+          </Suspense>
+        )}
       </div>
     </div>
   );

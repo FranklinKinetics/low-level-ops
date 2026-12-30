@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Compass, EyeOff, LayoutDashboard, Mic, Radio } from 'lucide-react';
 import {
   getCockpitFovDeg,
+  getEffectiveDpr,
   type SharedCameraFrame,
-} from '../cockpit3d/Ct156CockpitScene';
+} from '../cockpit3d/cockpitFov';
 import {
   buildCameraBasis,
   PrairieRenderer3D,
@@ -210,7 +211,7 @@ export function Windscreen3D({
       if (canvas) {
         const w = Math.max(300, Math.floor(canvas.clientWidth || 300));
         const h = Math.max(200, Math.floor(canvas.clientHeight || 200));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = getEffectiveDpr();
 
         if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
           canvas.width = w * dpr;

@@ -2520,29 +2520,15 @@ function drawConsoles(ctx, width, height) {
 /** The live faces, each into its window of the shared picture. */
 function drawLive(ctx, hud) {
   ctx.clearRect(0, 0, ATLAS.width, ATLAS.height);
-  ctx.save();
-  try {
-    ctx.filter = hud?.blurred ? 'blur(1.8px)' : 'none';
-    for (const [kind, win] of Object.entries(LIVE_WINDOWS)) drawInstrument(ctx, kind, win, hud ?? {});
-  } finally {
-    ctx.filter = 'none';
-    ctx.restore();
-  }
+  for (const [kind, win] of Object.entries(LIVE_WINDOWS)) drawInstrument(ctx, kind, win, hud ?? {});
 }
 
 /** The live engine displays and caution panel (liveEngine), each into its window, from `engine` (null shows them as the static picture does). */
 function drawEngineLive(ctx, engine) {
   ctx.clearRect(0, 0, ATLAS.width, ATLAS.height);
-  ctx.save();
-  try {
-    ctx.filter = engine?.blurred ? 'blur(1.8px)' : 'none';
-    for (const [name, win] of Object.entries(ENGINE_WINDOWS)) {
-      if (name === 'annun') annunciatorPanel(ctx, win, engine ? new Set(engine.lights ?? []) : null);
-      else engineDisplay(ctx, screen(ctx, win.x, win.y, win.w, win.h, '#050709'), name, engine ?? null);
-    }
-  } finally {
-    ctx.filter = 'none';
-    ctx.restore();
+  for (const [name, win] of Object.entries(ENGINE_WINDOWS)) {
+    if (name === 'annun') annunciatorPanel(ctx, win, engine ? new Set(engine.lights ?? []) : null);
+    else engineDisplay(ctx, screen(ctx, win.x, win.y, win.w, win.h, '#050709'), name, engine ?? null);
   }
 }
 
@@ -2550,7 +2536,7 @@ function drawEngineLive(ctx, engine) {
 function engineKey(engine) {
   if (!engine) return 'none';
   const r = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x');
-  return [...Object.keys(ENGINE_LIVE).map((k) => r(engine[k])), [...(engine.lights ?? [])].sort().join(','), Boolean(engine.blurred)].join('|');
+  return [...Object.keys(ENGINE_LIVE).map((k) => r(engine[k])), [...(engine.lights ?? [])].sort().join(',')].join('|');
 }
 
 /** What the panel shows, rounded to what it can show: a change smaller than this doesn't redraw it. */
@@ -2562,7 +2548,6 @@ function panelKey(hud) {
     r(hud.headingDeg, 0.5), r(hud.g, 0.1), r(hud.vsFpm, 10),
     r(hud.aoaUnits, 0.2), r(hud.turnRateDps, 0.2), r(hud.slipNorm, 0.05),
     hud.speedBrake === true,
-    Boolean(hud.blurred),
     hud.clockText ?? '',
     Boolean(hud.clockPreIp),
     r(hud.targetTrackDeg, 1),
@@ -3655,6 +3640,7 @@ function attachScreens(THREE, c) {
     const hs = pts.faces?.['handle-stripes'];
     const hasHandleStripes = Boolean(hs?.verts?.length);
     const list = Object.entries(pts.screens)
+      .filter(([name]) => name.startsWith('front.'))
       .map(([name, s]) => ({ name, key: name.split('.')[1], ...s }))
       .filter((s) => !(hasHandleStripes && s.kind === 'emerGear'));
     const engineKind = (s) => s.kind === 'eng' || s.kind === 'annun';
@@ -3752,7 +3738,7 @@ function attachScreens(THREE, c) {
   });
 }
 
-export function createCt156Cockpit(THREE, { doc = globalThis.document, keepPieces = false, liveEngine = false, onTextureReady = null } = {}) {
+export function createCt156Cockpit(THREE, { doc = globalThis.document, keepPieces = false, liveEngine = false, onTextureReady = null, useGlb = true, mobile = false } = {}) {
   const group = new THREE.Group();
   addLookProbe(THREE, group); // the shared look of the model (ct156-look.js)
   group.name = 'ct156-cockpit';
@@ -4065,9 +4051,10 @@ export function createCt156Cockpit(THREE, { doc = globalThis.document, keepPiece
     setLamp(gearLampMats.lampGearHandle, transitMain, '#ff3b3b', '#ff1f1f', 2.0, '#d8dee6', '#22262b', 0.18);
   };
   updateGearLamps(0);
-  // The Blender cockpit's parts (ALL-32), once its file is in, in place of the code's parts of the same names. The file's
-  // `panel` slot (layout 3, the model repo slice 4.5A: the panels' plates) takes the grey slot's PANEL_GREY.
-  attachCockpitModel(THREE, group, { ...Object.fromEntries(Object.entries(SLOT).map(([k, i]) => [k, slotMats[i]])), panel: slotMats[SLOT.grey], ...gearLampMats }, own, PART_MATS, { onTextureReady });
+  // The Blender cockpit's parts (ALL-32), skipped in Lite 3D mode (useGlb=false) for instant zero-GLB launch.
+  if (useGlb) {
+    attachCockpitModel(THREE, group, { ...Object.fromEntries(Object.entries(SLOT).map(([k, i]) => [k, slotMats[i]])), panel: slotMats[SLOT.grey], ...gearLampMats }, own, PART_MATS, { onTextureReady });
+  }
 
   // The yellow and black striped parts: the seat handles, the emergency gear T, the console T-handle and guard.
   const stripe = canvasTexture(32, 32);
@@ -4238,19 +4225,19 @@ export function createCt156Cockpit(THREE, { doc = globalThis.document, keepPiece
       const eng = engineOf(hud);
       const ek = engineKey(eng);
       const blurFlag = Boolean(hud?.blurred);
-      const blurFlipped = group.userData._lastBlurFlag !== undefined && group.userData._lastBlurFlag !== blurFlag;
-      group.userData._lastBlurFlag = blurFlag;
-      if (blurFlipped) {
-        shownLiveAt = -Infinity;
-        shownEngineAt = -Infinity;
-        forceFlush = true;
+      if (group.userData._lastBlurFlag !== blurFlag) {
+        group.userData._lastBlurFlag = blurFlag;
+        const tint = blurFlag ? 0x9aa6b5 : 0xffffff;
+        liveMat.color.setHex(tint);
+        engineMat.color.setHex(tint);
       }
-      const liveCadenceMs = level === 'high' ? PANEL_LIVE_HIGH_REDRAW_MS : PANEL_REDRAW_MS;
+      const liveCadenceMs = mobile ? 320 : level === 'high' ? PANEL_LIVE_HIGH_REDRAW_MS : PANEL_REDRAW_MS;
+      const engCadenceMs = mobile ? 360 : PANEL_REDRAW_MS;
       const liveDue = liveKey !== shownLiveKey && nowMs - shownLiveAt >= liveCadenceMs;
-      const engDue = ek !== shownEngineKey && nowMs - shownEngineAt >= PANEL_REDRAW_MS;
+      const engDue = ek !== shownEngineKey && nowMs - shownEngineAt >= engCadenceMs;
       if (!liveDue && !engDue) return false;
       // Stagger live & engine uploads across alternating frames only when onTextureReady can trigger the follow-up draw (Z2),
-      // except on a ship/quality/blur switch where both panels flush immediately so paused views never show stale faces.
+      // except on a ship/quality switch where both panels flush immediately so paused views never show stale faces.
       const stagger = !forceFlush && typeof createImageBitmap === 'function' && Boolean(onTextureReady);
       let doLive = liveDue;
       let doEng = engDue;
@@ -4468,9 +4455,9 @@ export function createCockpitZoomKey(win, onChange) {
  * out and gives that ship back its outside look. update(hud) as createCt156Cockpit's. dispose() frees it. liveEngine as
  * createCt156Cockpit's (the EP Tabletop's live engine displays; every other view leaves it off).
  * @param {any} THREE
- * @param {{ doc?: Document, liveEngine?: boolean, onTextureReady?: (() => void) | null }} [options]
+ * @param {{ doc?: Document, liveEngine?: boolean, onTextureReady?: (() => void) | null, useGlb?: boolean, mobile?: boolean }} [options]
  */
-export function createCockpitMount(THREE, { doc = globalThis.document, liveEngine = false, onTextureReady = null } = {}) {
+export function createCockpitMount(THREE, { doc = globalThis.document, liveEngine = false, onTextureReady = null, useGlb = true, mobile = false } = {}) {
   let part = null;
   let root = null;
   let seat = null;
@@ -4486,7 +4473,7 @@ export function createCockpitMount(THREE, { doc = globalThis.document, liveEngin
       const s = nextSeat === 'rear' ? 'rear' : 'front';
       if (root && root !== nextRoot) unmount();
       if (!nextRoot) return;
-      part ??= createCt156Cockpit(THREE, { doc, liveEngine, onTextureReady });
+      part ??= createCt156Cockpit(THREE, { doc, liveEngine, onTextureReady, useGlb, mobile });
       if (root !== nextRoot || seat !== s) {
         nextRoot.add(part.group);
         setCockpitView(nextRoot, { seat: s });

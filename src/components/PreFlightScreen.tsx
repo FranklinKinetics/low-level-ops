@@ -1,4 +1,5 @@
-import { Activity, Compass, Eye, Mic, Play, Radio, ShieldAlert, Shuffle, Volume2 } from 'lucide-react';
+import { Activity, Compass, Cpu, Eye, Mic, Play, Radio, ShieldAlert, Shuffle, Volume2 } from 'lucide-react';
+import type { CockpitDetail } from '../cockpit3d/cockpitFov';
 import { ROUTE_TEMPLATES } from '../engine/routes';
 import type {
   AltitudeMode,
@@ -13,12 +14,14 @@ interface PreFlightScreenProps {
   timeCompression: TimeCompression;
   inputMode: InputMode;
   altitudeMode: AltitudeMode;
+  cockpitDetail: CockpitDetail;
   selectedRouteId: string;
   voiceSupported: boolean;
   onSelectDifficulty: (d: DifficultyMode) => void;
   onSelectTimeCompression: (tc: TimeCompression) => void;
   onSelectInputMode: (m: InputMode) => void;
   onSelectAltitudeMode: (a: AltitudeMode) => void;
+  onSelectCockpitDetail: (detail: CockpitDetail) => void;
   onSelectRoute: (routeId: string) => void;
   onLaunch: () => void;
 }
@@ -58,12 +61,14 @@ export function PreFlightScreen({
   timeCompression,
   inputMode,
   altitudeMode,
+  cockpitDetail,
   selectedRouteId,
   voiceSupported,
   onSelectDifficulty,
   onSelectTimeCompression,
   onSelectInputMode,
   onSelectAltitudeMode,
+  onSelectCockpitDetail,
   onSelectRoute,
   onLaunch,
 }: PreFlightScreenProps) {
@@ -277,6 +282,52 @@ export function PreFlightScreen({
                   <p className="text-[11px] text-[#94A3B8] mt-1 leading-snug">
                     Training assist with live digital AGL readout and safe-band deviation bar.
                   </p>
+                </button>
+              </div>
+            </section>
+
+            {/* 3D Cockpit Quality Selector (Mobile Lite zero-GLB vs Desktop Detailed GLB) */}
+            <section className="avionics-panel rounded-md p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Cpu className="w-4 h-4 text-[#F59E0B]" />
+                <h2 className="font-mono text-xs font-semibold tracking-[0.12em] text-[#94A3B8]">
+                  3D COCKPIT
+                </h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  id="btn-cockpit-lite"
+                  type="button"
+                  onClick={() => onSelectCockpitDetail('lite')}
+                  className={`text-left py-2 px-3 rounded border cursor-pointer transition ${
+                    cockpitDetail === 'lite'
+                      ? 'border-[#10B981] bg-[#10B981]/12 text-[#EDF2F7]'
+                      : 'border-[#26313E] bg-[#141A21] text-[#94A3B8] hover:border-[#3E4F63]'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-bold text-[#10B981]">
+                    LITE 3D (FAST)
+                  </div>
+                  <div className="text-[10px] text-[#94A3B8] mt-0.5">
+                    Zero-GLB instant load · Mobile 5G
+                  </div>
+                </button>
+                <button
+                  id="btn-cockpit-detailed"
+                  type="button"
+                  onClick={() => onSelectCockpitDetail('detailed')}
+                  className={`text-left py-2 px-3 rounded border cursor-pointer transition ${
+                    cockpitDetail === 'detailed'
+                      ? 'border-[#38BDF8] bg-[#38BDF8]/12 text-[#EDF2F7]'
+                      : 'border-[#26313E] bg-[#141A21] text-[#94A3B8] hover:border-[#3E4F63]'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-bold text-[#38BDF8]">
+                    DETAILED GLB
+                  </div>
+                  <div className="text-[10px] text-[#94A3B8] mt-0.5">
+                    Blender GLB + baked AO (~1.7 MB)
+                  </div>
                 </button>
               </div>
             </section>

@@ -170,10 +170,14 @@ function cockpitParts(THREE, pivots) {
   if (parts && partsLevel !== ct156Level()) dropParts();
   if (!parts) {
     partsLevel = ct156Level();
-    parts = loadDelivered(FILE, { tangents: (name) => name === RELIEF_PART }).then((list) => {
+    parts = loadDelivered(FILE, { tangents: false }).then((list) => {
       const hasPclLevers = list.some((p) => p.name === 'pclLeverFront');
       return list.map(({ name, extras, meshes }) => {
-        const ao = extras.ct156_ao ? loadAo(THREE, ct156Files() + extras.ct156_ao, { onLoad: notifyAttachedReady }) : null;
+        const skipAo = name === 'gearHandleRear' || name === 'pclLeverRear';
+        const ao =
+          !skipAo && extras.ct156_ao
+            ? loadAo(THREE, ct156Files() + extras.ct156_ao, { onLoad: notifyAttachedReady })
+            : null;
         const hinged = pivots && HINGED_PARTS[name];
         if (hinged) {
           const p = pivots[hinged.seat]?.[hinged.rig];
@@ -274,11 +278,9 @@ function build(entry) {
   const gen = ct156Generation();
   const stale = () => group.userData.disposed || gen !== ct156Generation() || attached.get(group) !== entry;
   const pivots = group.userData.controlPivots;
-  // Start loading the body normal map in parallel with the GLB so relief meshes only clone once when it arrives first (Z6).
-  const { cockpitNormal: nPic } = CT156_PICTURES[ct156Level()];
-  let readyNormal = null;
-  const normalPromise = loadPicture(THREE, ct156Files() + nPic.file, nPic.size);
-  normalPromise.then((tex) => { readyNormal = tex; }, () => {});
+  // Tangents disabled for lean launch; skip normal map fetch.
+  const readyNormal = null;
+  const normalPromise = Promise.resolve(null);
   cockpitParts(THREE, pivots).then((list) => {
     if (stale()) return;
     entry.rig = { front: {}, rear: {} };

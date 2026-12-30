@@ -2,6 +2,8 @@
 // Replaces MapLibre in the forward windscreen so altitude, pitch, bank, and lateral
 // movement all feed one exact 3D view-projection matrix with zero horizon glitching.
 
+import { getEffectiveDpr, isMobileDevice } from '../cockpit3d/cockpitFov';
+
 const DEG2RAD = Math.PI / 180;
 const EARTH_CIRCUMFERENCE_M = 40075016.68557849;
 const MAX_CACHE_TILES = 140;
@@ -386,6 +388,9 @@ export class PrairieRenderer3D {
   private skyQuadBuf: WebGLBuffer;
   private tileVertBuf: WebGLBuffer;
   private tiles = new Map<string, TileEntry>();
+  private readonly isMobile = isMobileDevice();
+  private readonly maxConcurrentLoads = this.isMobile ? 4 : 6;
+  private activeLoads = 0;
   private frameCounter = 0;
   private disposed = false;
 
@@ -412,7 +417,7 @@ export class PrairieRenderer3D {
 
   constructor(canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl', {
-      antialias: true,
+      antialias: !this.isMobile,
       alpha: false,
       depth: false,
       preserveDrawingBuffer: false,
@@ -473,12 +478,16 @@ export class PrairieRenderer3D {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  private getOrLoadTile(z: number, tx: number, ty: number): TileEntry {
+  private getOrLoadTile(z: number, tx: number, ty: number): TileEntry | null {
     const key = `${z}/${ty}/${tx}`;
     const existing = this.tiles.get(key);
     if (existing) {
       existing.lastUsedFrame = this.frameCounter;
       return existing;
+    }
+
+    if (this.activeLoads >= this.maxConcurrentLoads) {
+      return null;
     }
 
     const img = new Image();
@@ -496,7 +505,17 @@ export class PrairieRenderer3D {
       img,
     };
 
+    let settled = false;
+    const settle = () => {
+      if (!settled) {
+        settled = true;
+        this.activeLoads = Math.max(0, this.activeLoads - 1);
+      }
+    };
+    this.activeLoads++;
+
     img.onload = () => {
+      settle();
       if (this.disposed) return;
       const gl = this.gl;
       try {
@@ -524,6 +543,7 @@ export class PrairieRenderer3D {
       }
     };
     img.onerror = () => {
+      settle();
       entry.failed = true;
     };
     img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`;
@@ -543,6 +563,10 @@ export class PrairieRenderer3D {
       if (oldest.texture) {
         this.gl.deleteTexture(oldest.texture);
       }
+      if (!oldest.loaded && !oldest.failed) {
+        this.activeLoads = Math.max(0, this.activeLoads - 1);
+        oldest.failed = true;
+      }
       oldest.img.onload = null;
       oldest.img.onerror = null;
       this.tiles.delete(oldest.key);
@@ -560,7 +584,7 @@ export class PrairieRenderer3D {
     this.frameCounter++;
 
     const canvas = gl.canvas as HTMLCanvasElement;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getEffectiveDpr();
     const cssW = Math.max(1, Math.floor(canvas.clientWidth || 300));
     const cssH = Math.max(1, Math.floor(canvas.clientHeight || 200));
     const targetW = Math.floor(cssW * dpr);
@@ -595,7 +619,7 @@ export class PrairieRenderer3D {
     );
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // ── Pass 2: True 3D Geodetic Esri Satellite Tiles (z=12 base ring, z=14 detail ring) ──
+    // ── Pass 2: True 3D Geodetic Esri Satellite Tiles (lean rings for 5G/mobile) ──
     const viewProj = buildViewProjMatrix(basis);
     gl.useProgram(this.tileProg);
     gl.enable(gl.BLEND);
@@ -622,7 +646,7 @@ export class PrairieRenderer3D {
         for (let dx = -radius; dx <= radius; dx++) {
           const tx = ((cx + dx) % n + n) % n;
           const entry = this.getOrLoadTile(z, tx, ty);
-          if (!entry.loaded || !entry.texture) continue;
+          if (!entry || !entry.loaded || !entry.texture) continue;
           loadedTileCount++;
 
           const alpha = Math.max(0, Math.min(1, (nowMs - entry.loadedAtMs) / TILE_FADE_MS));
@@ -648,9 +672,15 @@ export class PrairieRenderer3D {
       }
     };
 
-    // Draw broad horizon base first (z=12: 5×5 ~30 km × 30 km), then sharp foreground (z=14: 5×5 ~7.6 km × 7.6 km)
-    drawRing(12, 2);
-    drawRing(14, 2);
+    if (this.isMobile) {
+      // Mobile 5G budget: 3×3 z=12 base + 3×3 z=13 detail (18 tiles max instead of 50)
+      drawRing(12, 1);
+      drawRing(13, 1);
+    } else {
+      // Desktop: 5×5 z=12 base + 3×3 z=14 crisp foreground (34 tiles instead of 50)
+      drawRing(12, 2);
+      drawRing(14, 1);
+    }
 
     return { loadedTileCount };
   }

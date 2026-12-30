@@ -1019,3 +1019,5 @@ export function VfrMapSheet({
     </div>
   );
 }
+
+export default VfrMapSheet;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, Fuel, Gauge, Radio, Thermometer, Timer } from 'lucide-react';
 import {
   Ct156CockpitScene,
+  type CockpitDetail,
   type Ct156PickResult,
   type SharedCameraFrame,
 } from '../cockpit3d/Ct156CockpitScene';
@@ -9,6 +10,7 @@ import type { GaugeKey, SimSnapshot } from '../engine/types';
 
 interface Cockpit3DProps {
   snapshot: SimSnapshot;
+  cockpitDetail: CockpitDetail;
   renderCallbackRef: React.MutableRefObject<((frame: SharedCameraFrame) => void) | null>;
   pickCallbackRef: React.MutableRefObject<((clientX: number, clientY: number) => Ct156PickResult) | null>;
   onReturnOutside: () => void;
@@ -21,6 +23,7 @@ interface Cockpit3DProps {
 
 export function Cockpit3D({
   snapshot,
+  cockpitDetail,
   renderCallbackRef,
   pickCallbackRef,
   onReturnOutside,
@@ -40,7 +43,7 @@ export function Cockpit3D({
 
     let scene: Ct156CockpitScene | null = null;
     try {
-      scene = new Ct156CockpitScene(canvas);
+      scene = new Ct156CockpitScene(canvas, cockpitDetail);
       sceneRef.current = scene;
       renderCallbackRef.current = (frame) => {
         scene?.render(frame);
@@ -58,7 +61,7 @@ export function Cockpit3D({
       sceneRef.current = null;
       scene?.dispose();
     };
-  }, [renderCallbackRef, pickCallbackRef]);
+  }, [renderCallbackRef, pickCallbackRef, cockpitDetail]);
 
   const headsDownCockpit =
     snapshot.focusZone === 'flight' ||
@@ -213,3 +216,5 @@ export function Cockpit3D({
     </>
   );
 }
+
+export default Cockpit3D;

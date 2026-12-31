@@ -88,9 +88,9 @@ export function Cockpit3D({
       <canvas
         ref={canvasRef}
         id="cockpit-3d-canvas"
-        className={`absolute inset-0 w-full h-full pointer-events-none z-[12] ${
-          webglError ? 'hidden' : ''
-        }`}
+        className={`absolute inset-0 w-full h-full pointer-events-none z-[12] gaze-transition ${
+          headsDownCockpit ? 'gaze-sharp' : 'cockpit-blurred'
+        } ${webglError ? 'hidden' : ''}`}
       />
 
       {/* Compact Heads-Down Action Bar (only shown while looking down at the 3D cockpit panel) */}

@@ -157,6 +157,16 @@
   transform: scale(1.03);
 }
 
+.cockpit-blurred {
+  filter: blur(5.5px) brightness(0.88) saturate(0.9);
+}
+
+@media (min-width: 768px) {
+  .cockpit-blurred {
+    filter: blur(8px) brightness(0.86) saturate(0.88);
+  }
+}
+
 .avionics-btn {
   background: linear-gradient(180deg, #1c242e 0%, #151b23 100%);
   border: 1px solid #2d3a4a;

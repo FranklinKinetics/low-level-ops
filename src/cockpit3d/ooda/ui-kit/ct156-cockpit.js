@@ -3732,6 +3732,11 @@ function attachScreens(THREE, c) {
       if (k !== 'glass') {
         mesh.userData.ct156Panel = true;
         mesh.userData.ct156QuadKeys = quads[k].map((q) => ({ key: q.key, name: q.name }));
+        mesh.userData.ct156QuadCenters = quads[k].map((q) => [
+          (q.corners[0][0] + q.corners[2][0]) * 0.5,
+          (q.corners[0][1] + q.corners[2][1]) * 0.5,
+          (q.corners[0][2] + q.corners[2][2]) * 0.5,
+        ]);
       }
       made.push(mesh);
     }

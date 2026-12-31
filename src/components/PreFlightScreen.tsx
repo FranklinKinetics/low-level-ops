@@ -6,6 +6,7 @@ import type {
   DifficultyMode,
   InputMode,
   RouteTemplate,
+  TargetAidMode,
   TimeCompression,
 } from '../engine/types';
 
@@ -14,6 +15,7 @@ interface PreFlightScreenProps {
   timeCompression: TimeCompression;
   inputMode: InputMode;
   altitudeMode: AltitudeMode;
+  targetAidMode: TargetAidMode;
   cockpitDetail: CockpitDetail;
   selectedRouteId: string;
   voiceSupported: boolean;
@@ -21,6 +23,7 @@ interface PreFlightScreenProps {
   onSelectTimeCompression: (tc: TimeCompression) => void;
   onSelectInputMode: (m: InputMode) => void;
   onSelectAltitudeMode: (a: AltitudeMode) => void;
+  onSelectTargetAidMode: (t: TargetAidMode) => void;
   onSelectCockpitDetail: (detail: CockpitDetail) => void;
   onSelectRoute: (routeId: string) => void;
   onLaunch: () => void;
@@ -61,6 +64,7 @@ export function PreFlightScreen({
   timeCompression,
   inputMode,
   altitudeMode,
+  targetAidMode,
   cockpitDetail,
   selectedRouteId,
   voiceSupported,
@@ -68,6 +72,7 @@ export function PreFlightScreen({
   onSelectTimeCompression,
   onSelectInputMode,
   onSelectAltitudeMode,
+  onSelectTargetAidMode,
   onSelectCockpitDetail,
   onSelectRoute,
   onLaunch,
@@ -281,6 +286,52 @@ export function PreFlightScreen({
                   </div>
                   <p className="text-[11px] text-[#94A3B8] mt-1 leading-snug">
                     Training assist with live digital AGL readout and safe-band deviation bar.
+                  </p>
+                </button>
+              </div>
+            </section>
+
+            {/* Target Highlight Mode (Easy Highlighted + Prompt vs Hard Raw Visual) */}
+            <section className="avionics-panel rounded-md p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <ShieldAlert className="w-4 h-4 text-[#F59E0B]" />
+                <h2 className="font-mono text-xs font-semibold tracking-[0.12em] text-[#94A3B8]">
+                  TARGETS (TOWERS &amp; TRAFFIC)
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  id="btn-targets-easy"
+                  type="button"
+                  onClick={() => onSelectTargetAidMode('easy')}
+                  className={`text-left py-2.5 px-3 rounded border cursor-pointer transition ${
+                    targetAidMode === 'easy'
+                      ? 'border-[#38BDF8] bg-[#38BDF8]/12 text-[#EDF2F7]'
+                      : 'border-[#26313E] bg-[#141A21] text-[#94A3B8] hover:border-[#3E4F63]'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-bold text-[#38BDF8]">
+                    EASY (HIGHLIGHTED)
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8] mt-1 leading-snug">
+                    Pulsing target circle + in-FOV SPOT prompt button.
+                  </p>
+                </button>
+                <button
+                  id="btn-targets-hard"
+                  type="button"
+                  onClick={() => onSelectTargetAidMode('hard')}
+                  className={`text-left py-2.5 px-3 rounded border cursor-pointer transition ${
+                    targetAidMode === 'hard'
+                      ? 'border-[#F59E0B] bg-[#F59E0B]/12 text-[#EDF2F7]'
+                      : 'border-[#26313E] bg-[#141A21] text-[#94A3B8] hover:border-[#3E4F63]'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-bold text-[#F59E0B]">
+                    HARD (RAW VISUAL)
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8] mt-1 leading-snug">
+                    No circle or prompt. Scan visually and click the tower or aircraft directly.
                   </p>
                 </button>
               </div>

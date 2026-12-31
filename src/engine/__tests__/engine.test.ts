@@ -512,3 +512,54 @@ describe('Charted towers, 10s map study, and nearby moving traffic', () => {
     expect(engine.getSnapshot().debrief!.hazardStats.missed).toBe(0);
   });
 });
+
+describe('Easy/Hard target mode & silent cockpit-driven workflow', () => {
+  it('defaults targetAidMode to easy and switches cleanly to hard', () => {
+    const engine = new SimEngine();
+    expect(engine.getSnapshot().targetAidMode).toBe('easy');
+
+    engine.configurePreFlight({ targetAidMode: 'hard' });
+    expect(engine.getSnapshot().targetAidMode).toBe('hard');
+
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('buffalo-pound'), seed: 3 });
+    engine.stopLoop();
+    expect(engine.getSnapshot().targetAidMode).toBe('hard');
+
+    engine.setTargetAidMode('easy');
+    expect(engine.getSnapshot().targetAidMode).toBe('easy');
+  });
+
+  it('silently completes HAA after Hack, auto-checks 5T Time/Turn/Track/Throttle, and credits TP/Next Leg from VFR map study', () => {
+    const engine = new SimEngine();
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('buffalo-pound'), seed: 5 });
+    engine.stopLoop();
+
+    stepSeconds(engine, 10); // cross IP
+    engine.triggerHack();
+    expect(engine.getSnapshot().fiveT.time).toBe(true);
+    expect(engine.getSnapshot().gates.haa.status).not.toBe('done');
+
+    // Fly stable for 3 seconds -> HAA silently completes & 5T Turn/Track/Throttle auto-check
+    stepSeconds(engine, 3);
+    const sAfterStab = engine.getSnapshot();
+    expect(sAfterStab.gates.haa.status).toBe('done');
+    expect(sAfterStab.fiveT.turn).toBe(true);
+    expect(sAfterStab.fiveT.track).toBe(true);
+    expect(sAfterStab.fiveT.throttle).toBe(true);
+    expect(sAfterStab.fiveT.talk).toBe(false);
+
+    // Click RMU (position check-in) -> completes 5T!
+    engine.respondRadio('position');
+    stepSeconds(engine, 0.2);
+    expect(engine.getSnapshot().gates.fiveT.status).toBe('done');
+
+    // Advance into TP / Next Leg window (legSimTime >= 135s) and open VFR Map for 1.5s
+    stepSeconds(engine, 134);
+    engine.setFocusZone('map');
+    stepSeconds(engine, 1.5);
+
+    const sAfterMap = engine.getSnapshot();
+    expect(sAfterMap.gates.tpBrief.status).toBe('done');
+    expect(sAfterMap.gates.nextLegPrep.status).toBe('done');
+  });
+});

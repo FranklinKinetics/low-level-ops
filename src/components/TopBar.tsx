@@ -1,9 +1,10 @@
-import { Eye, Flag, Mic, Pause, Play, Volume2, VolumeX } from 'lucide-react';
+import { Crosshair, Eye, Flag, Mic, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type {
   AltitudeMode,
   DifficultyMode,
   FocusZone,
   InputMode,
+  TargetAidMode,
   TimeCompression,
 } from '../engine/types';
 
@@ -15,6 +16,7 @@ interface TopBarProps {
   timeCompression: TimeCompression;
   inputMode: InputMode;
   altitudeMode: AltitudeMode;
+  targetAidMode: TargetAidMode;
   muted: boolean;
   paused: boolean;
   voiceListening: boolean;
@@ -24,6 +26,7 @@ interface TopBarProps {
   onToggleTimeCompression: () => void;
   onToggleInputMode: () => void;
   onToggleAltitudeMode: () => void;
+  onToggleTargetAidMode: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onEndDebrief: () => void;
@@ -43,6 +46,7 @@ export function TopBar({
   timeCompression,
   inputMode,
   altitudeMode,
+  targetAidMode,
   muted,
   paused,
   voiceListening,
@@ -52,6 +56,7 @@ export function TopBar({
   onToggleTimeCompression,
   onToggleInputMode,
   onToggleAltitudeMode,
+  onToggleTargetAidMode,
   onToggleMute,
   onTogglePause,
   onEndDebrief,
@@ -117,6 +122,24 @@ export function TopBar({
             {altitudeMode === 'visual' ? 'ALT: VISUAL/MSL' : 'ALT: RADALT'}
           </span>
           <span className="lg:hidden">{altitudeMode === 'visual' ? 'MSL' : 'AGL'}</span>
+        </button>
+
+        <button
+          id="btn-topbar-targets"
+          type="button"
+          onClick={onToggleTargetAidMode}
+          title="Switch between Easy (highlighted circle + SPOT prompt) and Hard (raw visual) tower/traffic targets"
+          className={`avionics-btn px-1.5 sm:px-2 py-1 rounded font-mono text-[10px] sm:text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer ${
+            targetAidMode === 'easy'
+              ? 'text-[#38BDF8] border-[#38BDF8]/60'
+              : 'text-[#F59E0B] border-[#F59E0B]/60'
+          }`}
+        >
+          <Crosshair className="w-3 h-3 shrink-0" />
+          <span className="hidden lg:inline">
+            {targetAidMode === 'easy' ? 'TARGETS: EASY' : 'TARGETS: HARD'}
+          </span>
+          <span className="lg:hidden">{targetAidMode === 'easy' ? 'EASY' : 'HARD'}</span>
         </button>
 
         <button

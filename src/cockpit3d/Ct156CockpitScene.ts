@@ -396,13 +396,65 @@ export class Ct156CockpitScene {
       const localFtX = localPt.x * CT156_FT_PER_UNIT;
       const localFtZ = localPt.z * CT156_FT_PER_UNIT;
       if (localFtX > 3.6 && localFtZ < 2.25) {
-        return { hitPanel: true, screenKey: null };
+        const nearestKey = this.pickNearestInstrumentKey(clientX, clientY, rect);
+        return { hitPanel: true, screenKey: nearestKey };
       }
       // If hit canopy bow / mirror / nose cowling ahead, stop ray and treat as outside click
       return { hitPanel: false, screenKey: null };
     }
 
     return { hitPanel: false, screenKey: null };
+  }
+
+  private pickNearestInstrumentKey(
+    clientX: number,
+    clientY: number,
+    rect: DOMRect,
+  ): string | null {
+    const interactive = new Set([
+      'clock',
+      'gps',
+      'rmu',
+      'audio',
+      'trq',
+      'itt',
+      'np',
+      'annun',
+      'eadi',
+      'ehsi',
+      'asi',
+      'alt',
+      'vsi',
+    ]);
+    const maxDistPx = isMobileDevice() ? 44 : 36;
+    let bestKey: string | null = null;
+    let bestDist = maxDistPx;
+    const worldPt = new THREE.Vector3();
+
+    this.shipRoot.traverse((node) => {
+      const m = node as THREE.Mesh;
+      if (!m.isMesh || !m.visible) return;
+      const quadKeys = m.userData?.ct156QuadKeys as Array<{ key: string; name: string }> | undefined;
+      const centers = m.userData?.ct156QuadCenters as Array<[number, number, number]> | undefined;
+      if (!quadKeys || !centers) return;
+      for (let i = 0; i < quadKeys.length; i++) {
+        const rawKey = quadKeys[i]?.key?.toLowerCase();
+        if (!rawKey || !interactive.has(rawKey)) continue;
+        const c = centers[i];
+        if (!c) continue;
+        worldPt.set(c[0], c[1], c[2]).applyMatrix4(m.matrixWorld).project(this.camera);
+        if (worldPt.z < -1 || worldPt.z > 1) continue;
+        const px = rect.left + (worldPt.x * 0.5 + 0.5) * rect.width;
+        const py = rect.top + (-worldPt.y * 0.5 + 0.5) * rect.height;
+        const d = Math.hypot(clientX - px, clientY - py);
+        if (d < bestDist) {
+          bestDist = d;
+          bestKey = quadKeys[i].key;
+        }
+      }
+    });
+
+    return bestKey;
   }
 
   dispose(): void {

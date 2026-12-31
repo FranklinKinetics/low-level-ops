@@ -25,6 +25,7 @@ import type {
   SimPhase,
   SimSnapshot,
   SystemsGauges,
+  TargetAidMode,
   TelemetrySample,
   TimeCompression,
   TPBriefSubItems,
@@ -114,6 +115,7 @@ export class SimEngine {
   private timeCompression: TimeCompression = 1;
   private inputMode: InputMode = 'silent';
   private altitudeMode: AltitudeMode = 'visual';
+  private targetAidMode: TargetAidMode = 'easy';
   private muted = false;
   private route: RouteTemplate = pickRandomRoute();
 
@@ -127,6 +129,8 @@ export class SimEngine {
   private fuelExactLb = 750;
   private ipCrossed = false;
   private mapStudyRemainingSec = 0;
+  private mapOpenInTpWindowSec = 0;
+  private mapOpenInNextLegWindowSec = 0;
   private legTowers: ChartedTower[] = [];
   private spawnedTowerIds = new Set<string>();
   private trafficSpawnedCount = 0;
@@ -277,6 +281,7 @@ export class SimEngine {
     timeCompression?: TimeCompression;
     inputMode?: InputMode;
     altitudeMode?: AltitudeMode;
+    targetAidMode?: TargetAidMode;
     route?: RouteTemplate;
     muted?: boolean;
   }): void {
@@ -284,6 +289,7 @@ export class SimEngine {
     if (opts.timeCompression !== undefined) this.timeCompression = opts.timeCompression;
     if (opts.inputMode !== undefined) this.inputMode = opts.inputMode;
     if (opts.altitudeMode !== undefined) this.altitudeMode = opts.altitudeMode;
+    if (opts.targetAidMode !== undefined) this.targetAidMode = opts.targetAidMode;
     if (opts.route !== undefined) {
       this.route = opts.route;
       if (this.phase === 'preflight') {
@@ -297,6 +303,11 @@ export class SimEngine {
 
   public setAltitudeMode(mode: AltitudeMode): void {
     this.altitudeMode = mode;
+    this.emit();
+  }
+
+  public setTargetAidMode(mode: TargetAidMode): void {
+    this.targetAidMode = mode;
     this.emit();
   }
 
@@ -343,6 +354,7 @@ export class SimEngine {
     difficulty?: DifficultyMode;
     timeCompression?: TimeCompression;
     altitudeMode?: AltitudeMode;
+    targetAidMode?: TargetAidMode;
     route?: RouteTemplate;
     seed?: number;
     startMapStudy?: boolean;
@@ -350,7 +362,11 @@ export class SimEngine {
     if (opts?.difficulty) this.difficulty = opts.difficulty;
     if (opts?.timeCompression) this.timeCompression = opts.timeCompression;
     if (opts?.altitudeMode) this.altitudeMode = opts.altitudeMode;
+    if (opts?.targetAidMode) this.targetAidMode = opts.targetAidMode;
     if (opts?.route) this.route = opts.route;
+
+    this.mapOpenInTpWindowSec = 0;
+    this.mapOpenInNextLegWindowSec = 0;
 
     this.phase = 'flying';
     this.paused = false;
@@ -727,6 +743,86 @@ export class SimEngine {
       });
     }
 
+    // Silent HAA auto-completion (no prompt/banner needed — pilot flies stable or checks flight instruments)
+    if (this.gates.hack.status === 'done' && this.gates.haa.status !== 'done') {
+      const haaStable =
+        this.legSimTime >= 2 &&
+        this.altitudeFt >= 425 &&
+        this.altitudeFt <= 575 &&
+        Math.abs(angleDiffDeg(trkDeg, this.getCurrentLeg().plannedTrackDeg)) <= 10 &&
+        gsKts >= 225 &&
+        gsKts <= 255;
+      if (haaStable || this.focusZone === 'flight') {
+        this.completeGate('haa', 'done', this.legSimTime <= GATE_IDEAL_WINDOWS.haa.end);
+        if (this.gates.fiveT.status === 'pending') this.gates.fiveT.status = 'active';
+      }
+    }
+
+    // Auto-detect 5T sub-items (Time on Hack, Turn/Track/Throttle from flight state; pilot clicks RMU for Talk)
+    if (this.gates.hack.status === 'done' && this.gates.fiveT.status !== 'done') {
+      const activeLeg = this.getCurrentLeg();
+      if (!this.fiveT.turn && Math.abs(angleDiffDeg(this.headingDeg, activeLeg.plannedTrackDeg)) <= 8) {
+        this.fiveT.turn = true;
+      }
+      if (!this.fiveT.track && this.focusZone === 'outside' && Math.abs(this.crossTrackNm) <= 0.45) {
+        this.fiveT.track = true;
+      }
+      if (!this.fiveT.throttle && Math.abs(gsKts - 240) <= 14) {
+        this.fiveT.throttle = true;
+      }
+      if (Object.values(this.fiveT).every(Boolean)) {
+        const onTime = this.legSimTime <= GATE_IDEAL_WINDOWS.fiveT.end;
+        this.completeGate('fiveT', 'done', onTime);
+        this.logEvent(
+          'gate',
+          'GATE_5T',
+          `5T Check complete (TAD confirmed on ${activeLeg.tadFeature.name})`,
+          onTime ? 'good' : 'caution',
+        );
+        this.pushBanner('5T COMPLETE', 'good', 3);
+        this.callbacks.onAlertTone?.('gate');
+        this.markWorkflowResumeForRecovery();
+      }
+    }
+
+    // VFR Map study auto-credit for TP Brief (>= 120s) and Next Leg Prep (>= 135s)
+    if (
+      this.focusZone === 'map' &&
+      this.mapStudyRemainingSec <= 0 &&
+      this.totalSimTime >= this.kneeboardLockedUntil
+    ) {
+      if (
+        this.legSimTime >= 120 &&
+        this.gates.tpBrief.status !== 'done' &&
+        this.gates.tpBrief.status !== 'fallback'
+      ) {
+        this.mapOpenInTpWindowSec += dt;
+        if (this.mapOpenInTpWindowSec >= 1.2) {
+          const tpDenialActive = this.visualDenial?.active && this.visualDenial.target === 'tpSmall';
+          if (tpDenialActive) {
+            this.advanceTpBrief('fallbackBigMed');
+          } else {
+            this.completeTpBriefAll();
+          }
+        }
+      }
+      if (this.legSimTime >= 135 && this.gates.nextLegPrep.status !== 'done') {
+        this.mapOpenInNextLegWindowSec += dt;
+        if (this.mapOpenInNextLegWindowSec >= 1.2) {
+          this.nextLegPrep = { nextTrack: true, nextSpeed: true, nextThreats: true };
+          const onTime = this.legSimTime <= GATE_IDEAL_WINDOWS.nextLegPrep.end;
+          this.completeGate('nextLegPrep', 'done', onTime);
+          this.logEvent('gate', 'GATE_NEXT_LEG', 'Next Leg Prep complete (Track / Speed / Threats verified on map)', 'good');
+          this.pushBanner('NEXT LEG PREP COMPLETE', 'good', 3.5);
+          this.callbacks.onAlertTone?.('gate');
+          this.markWorkflowResumeForRecovery();
+        }
+      }
+    } else {
+      this.mapOpenInTpWindowSec = 0;
+      this.mapOpenInNextLegWindowSec = 0;
+    }
+
     // Auto-highlight active ideal gate windows
     this.updateActiveGateStatuses();
 
@@ -938,6 +1034,14 @@ export class SimEngine {
     this.crosswindDriftDeg = 0;
     this.windActiveLabel = null;
     this.activeHazards = [];
+    this.mapOpenInTpWindowSec = 0;
+    this.mapOpenInNextLegWindowSec = 0;
+    this.legTowers = buildLegTowers(leg2);
+    this.spawnedTowerIds.clear();
+    this.trafficSpawnedCount = 0;
+    this.nextTrafficSpawnLegTime = 18;
+    this.activateNearbyTowers();
+    this.spawnNearbyTraffic();
     this.activeRadio = null;
     this.visualDenial = null;
     this.disruptionsSoFarThisLeg = 0;
@@ -1185,9 +1289,10 @@ export class SimEngine {
       this.ipCrossed = true;
     }
     this.completeGate('hack', 'done', onTime);
+    this.fiveT.time = true;
     if (this.gates.haa.status === 'pending') this.gates.haa.status = 'active';
     this.logEvent('gate', 'GATE_HACK', `Leg ${this.legNumber} stopwatch hacked at ${formatSimTime(this.legSimTime)}`, onTime ? 'good' : 'caution');
-    this.pushBanner('HACK — Stabilize HAA (500\' / 240 kt / Track)', 'good', 3.5);
+    this.pushBanner('HACK SET — Check 126.7 RMU when ready', 'good', 3.0);
     this.callbacks.onAlertTone?.('gate');
     this.markWorkflowResumeForRecovery();
     this.emit();
@@ -1704,6 +1809,7 @@ export class SimEngine {
       timeCompression: this.timeCompression,
       inputMode: this.inputMode,
       altitudeMode: this.altitudeMode,
+      targetAidMode: this.targetAidMode,
       muted: this.muted,
       route: this.route,
 

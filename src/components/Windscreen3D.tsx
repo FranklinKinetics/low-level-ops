@@ -525,8 +525,11 @@ export function Windscreen3D({
           }
 
           // ── Realistic 3D Hazards across Primary / Secondary / Tertiary Free-Look Zones ──
+          const easyTargets = snap.targetAidMode === 'easy';
           const nextHitboxes: HazardHitbox[] = [];
-          const blinkOn = Math.floor(performance.now() / 260) % 2 === 0;
+          const nowMs = performance.now();
+          const blinkOn = Math.floor(nowMs / 260) % 2 === 0;
+          const pulsePhase = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
           let foundInFov: WindscreenHazard | null = null;
           let foundScore = Infinity;
 
@@ -818,8 +821,8 @@ export function Windscreen3D({
                   ctx.fill();
                 }
 
-                // Emerald acknowledgement ring/brackets when spotted
-                if (hz.acknowledged) {
+                // Emerald acknowledgement ring/brackets when spotted (Easy mode only)
+                if (hz.acknowledged && easyTargets) {
                   ctx.strokeStyle = '#10B981';
                   ctx.lineWidth = 1.6;
                   ctx.beginPath();
@@ -840,6 +843,45 @@ export function Windscreen3D({
                 ctx.lineTo(sTop.x + ox + 4, sTop.y + oy - 1.5);
                 ctx.stroke();
               }
+            }
+
+            // Easy mode pulsing highlight ring around unacknowledged/acknowledged targets in FOV
+            if (easyTargets && inFov) {
+              const ringCx = hz.kind === 'tower' ? (sBase.x + sTop.x) / 2 : sTop.x;
+              const ringCy = hz.kind === 'tower' ? (sBase.y + sTop.y) / 2 : sTop.y;
+              const pxSize =
+                hz.kind === 'tower'
+                  ? Math.hypot(sBase.x - sTop.x, sBase.y - sTop.y)
+                  : 26;
+              const baseRadius =
+                hz.kind === 'tower'
+                  ? clamp(pxSize * 0.6, 20, 38)
+                  : clamp(pxSize * 0.85, 18, 34);
+
+              ctx.save();
+              if (hz.acknowledged) {
+                if (hz.kind === 'tower') {
+                  ctx.strokeStyle = '#10B981';
+                  ctx.lineWidth = 1.8;
+                  ctx.beginPath();
+                  ctx.arc(ringCx, ringCy, baseRadius, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+              } else {
+                const rPulse = baseRadius + pulsePhase * 5;
+                ctx.strokeStyle =
+                  hz.kind === 'tower'
+                    ? `rgba(239, 68, 68, ${(0.55 + pulsePhase * 0.4).toFixed(2)})`
+                    : `rgba(56, 189, 248, ${(0.55 + pulsePhase * 0.4).toFixed(2)})`;
+                ctx.lineWidth = 2.0;
+                if (hz.kind === 'tower') {
+                  ctx.setLineDash([6, 4]);
+                }
+                ctx.beginPath();
+                ctx.arc(ringCx, ringCy, rPulse, 0, Math.PI * 2);
+                ctx.stroke();
+              }
+              ctx.restore();
             }
 
             if (!hz.acknowledged && inFov) {
@@ -1044,8 +1086,8 @@ export function Windscreen3D({
         </div>
       )}
 
-      {/* Active Hazard Button — ONLY shown when the hazard is actually inside the current camera FOV */}
-      {!headsDown && inFovHazard && (
+      {/* Active Hazard Button — ONLY shown in Easy mode when the hazard is inside the current camera FOV */}
+      {!headsDown && snapshot.targetAidMode === 'easy' && inFovHazard && (
         <button
           id="btn-ack-hazard"
           type="button"

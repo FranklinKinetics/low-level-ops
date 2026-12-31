@@ -24,6 +24,7 @@ import type {
   InputMode,
   NextLegSubItems,
   SimSnapshot,
+  TargetAidMode,
   TimeCompression,
 } from './engine/types';
 
@@ -144,7 +145,7 @@ export default function App() {
       }
       if (key === 'np') {
         if (!cur.systems.hydraulics.checked) engine.checkSystemsGauge('hydraulics');
-        else engine.checkSystemsGauge('oilPressure');
+        if (!cur.systems.oilPressure.checked) engine.checkSystemsGauge('oilPressure');
         return true;
       }
       if (key === 'annun') {
@@ -158,8 +159,12 @@ export default function App() {
         engine.completeGsCheck(denial ? 'fallbackTiming' : 'visual');
         return true;
       }
-      if (key === 'rmu') {
-        engine.setFocusZone(cur.focusZone === 'comms' ? 'flight' : 'comms');
+      if (key === 'rmu' || key === 'audio') {
+        if (!cur.fiveT.talk && !cur.activeRadio) {
+          engine.respondRadio('position');
+        } else {
+          engine.setFocusZone(cur.focusZone === 'comms' ? 'flight' : 'comms');
+        }
         return true;
       }
       return true;
@@ -480,6 +485,7 @@ export default function App() {
         timeCompression={snap.timeCompression}
         inputMode={snap.inputMode}
         altitudeMode={snap.altitudeMode}
+        targetAidMode={snap.targetAidMode}
         cockpitDetail={cockpitDetail}
         selectedRouteId={selectedRouteId}
         voiceSupported={voiceSupported}
@@ -490,6 +496,9 @@ export default function App() {
         onSelectInputMode={(m: InputMode) => engine.configurePreFlight({ inputMode: m })}
         onSelectAltitudeMode={(a: AltitudeMode) =>
           engine.configurePreFlight({ altitudeMode: a })
+        }
+        onSelectTargetAidMode={(t: TargetAidMode) =>
+          engine.configurePreFlight({ targetAidMode: t })
         }
         onSelectCockpitDetail={setCockpitDetail}
         onSelectRoute={(id) => {
@@ -525,6 +534,7 @@ export default function App() {
         timeCompression={snap.timeCompression}
         inputMode={snap.inputMode}
         altitudeMode={snap.altitudeMode}
+        targetAidMode={snap.targetAidMode}
         muted={snap.muted}
         paused={snap.paused}
         voiceListening={snap.voiceListening}
@@ -539,6 +549,9 @@ export default function App() {
         }
         onToggleAltitudeMode={() =>
           engine.setAltitudeMode(snap.altitudeMode === 'visual' ? 'radalt' : 'visual')
+        }
+        onToggleTargetAidMode={() =>
+          engine.setTargetAidMode(snap.targetAidMode === 'easy' ? 'hard' : 'easy')
         }
         onToggleMute={() => {
           const next = !snap.muted;
@@ -579,28 +592,15 @@ export default function App() {
             renderCallbackRef={cockpitRenderRef}
             pickCallbackRef={cockpitPickRef}
             onReturnOutside={handleRecenterLook}
-            onTriggerHack={() => engine.triggerHack()}
-            onCompleteGs={(mode) => engine.completeGsCheck(mode)}
-            onCheckGauge={(k) => engine.checkSystemsGauge(k)}
             onCompleteOps={(mode) => engine.completeOpsCheck(mode)}
             onRespondRadio={(action) => engine.respondRadio(action)}
           />
         </Suspense>
 
-        {/* Minimal Single-Pill Sequential Workflow Guide (Gates 1 → 8) */}
+        {/* Passive Read-Only Workflow Cues (real cockpit clicks + silent HAAL) */}
         <WorkflowStrip
           snapshot={snap}
-          onTriggerHack={() => engine.triggerHack()}
-          onTriggerHaa={() => engine.triggerHaaCheck()}
-          onAdvanceFiveT={() => engine.advanceFiveT()}
-          onCompleteGs={(mode) => engine.completeGsCheck(mode)}
           onCompleteOpsCompress={() => engine.completeOpsCheck('compressFuel')}
-          onOpenSystems={() => lookAtPanel('systems')}
-          onOpenMap={() => engine.setFocusZone('map')}
-          onAdvanceTp={(fallback) =>
-            engine.advanceTpBrief(fallback ? 'fallbackBigMed' : undefined)
-          }
-          onAdvanceNextLeg={() => engine.advanceNextLegPrep()}
           onRespondRadio={(action) => engine.respondRadio(action)}
         />
 

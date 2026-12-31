@@ -2,6 +2,7 @@ export type DifficultyMode = 'crawl' | 'walk' | 'run';
 export type TimeCompression = 1 | 1.5;
 export type InputMode = 'silent' | 'voice';
 export type AltitudeMode = 'visual' | 'radalt';
+export type TargetAidMode = 'easy' | 'hard';
 export type DrawerTab = 'kneeboard' | 'systems' | null;
 export type FocusZone = 'outside' | 'flight' | 'comms' | 'systems' | 'map';
 export type SimPhase = 'preflight' | 'flying' | 'debrief';
@@ -313,6 +314,7 @@ export interface SimSnapshot {
   timeCompression: TimeCompression;
   inputMode: InputMode;
   altitudeMode: AltitudeMode;
+  targetAidMode: TargetAidMode;
   muted: boolean;
   route: RouteTemplate;
 

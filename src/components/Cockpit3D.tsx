@@ -13,6 +13,7 @@ interface Cockpit3DProps {
   cockpitDetail: CockpitDetail;
   zoomed: boolean;
   onToggleZoom: () => void;
+  onThrottleChange: (pct: number) => void;
   renderCallbackRef: React.MutableRefObject<((frame: SharedCameraFrame) => void) | null>;
   pickCallbackRef: React.MutableRefObject<((clientX: number, clientY: number) => Ct156PickResult) | null>;
   onReturnOutside: () => void;
@@ -28,6 +29,7 @@ export function Cockpit3D({
   cockpitDetail,
   zoomed,
   onToggleZoom,
+  onThrottleChange,
   renderCallbackRef,
   pickCallbackRef,
   onReturnOutside,
@@ -230,6 +232,42 @@ export function Cockpit3D({
             <Eye className="w-3 h-3" />
             OUT [R]
           </button>
+
+          {/* Compact 1%-precision horizontal throttle bar on mobile look-down (keeps KLN 900 GPS unobstructed) */}
+          <div className="w-full flex md:hidden items-center gap-1.5 pt-1 border-t border-[#334155]/70">
+            <span className="font-mono text-[9.5px] font-bold text-[#CBD5E1] w-12 tabular-nums">
+              THR {Math.round(snapshot.throttlePct)}%
+            </span>
+            <button
+              id="btn-hd-thr-down"
+              type="button"
+              aria-label="Decrease throttle by 1 percent"
+              onClick={() => onThrottleChange(Math.max(0, Math.round(snapshot.throttlePct) - 1))}
+              className="w-6 h-5 rounded bg-[#1E293B] border border-[#475569] text-[#E2E8F0] font-mono text-xs font-bold leading-none flex items-center justify-center cursor-pointer"
+            >
+              −
+            </button>
+            <input
+              id="control-throttle-hd"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Math.round(snapshot.throttlePct)}
+              onChange={(e) => onThrottleChange(Number(e.target.value))}
+              aria-label="Throttle percentage"
+              className="flex-1 h-2 accent-[#10B981] cursor-pointer"
+            />
+            <button
+              id="btn-hd-thr-up"
+              type="button"
+              aria-label="Increase throttle by 1 percent"
+              onClick={() => onThrottleChange(Math.min(100, Math.round(snapshot.throttlePct) + 1))}
+              className="w-6 h-5 rounded bg-[#1E293B] border border-[#475569] text-[#E2E8F0] font-mono text-xs font-bold leading-none flex items-center justify-center cursor-pointer"
+            >
+              +
+            </button>
+          </div>
         </div>
       )}
     </>

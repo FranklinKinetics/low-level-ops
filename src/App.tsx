@@ -346,10 +346,10 @@ export default function App() {
 
       if (key === 'q') {
         e.preventDefault();
-        engine.adjustThrottle(-5);
+        engine.adjustThrottle(-1.1);
       } else if (key === 'e') {
         e.preventDefault();
-        engine.adjustThrottle(5);
+        engine.adjustThrottle(1.1);
       } else if (key === 'f') {
         toggleZone('flight');
       } else if (key === 'c') {
@@ -559,6 +559,7 @@ export default function App() {
             cockpitDetail={cockpitDetail}
             zoomed={zoomed}
             onToggleZoom={() => setZoomed((z) => !z)}
+            onThrottleChange={(pct) => engine.setThrottlePct(pct)}
             renderCallbackRef={cockpitRenderRef}
             pickCallbackRef={cockpitPickRef}
             onReturnOutside={handleRecenterLook}

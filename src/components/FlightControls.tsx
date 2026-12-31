@@ -60,6 +60,10 @@ export function FlightControls({
 
   const kneeboardLocked = snapshot.kneeboardLockedRemainingSec > 0;
   const mapOpen = snapshot.focusZone === 'map';
+  const headsDownCockpit =
+    snapshot.focusZone === 'flight' ||
+    snapshot.focusZone === 'systems' ||
+    snapshot.focusZone === 'comms';
 
   return (
     <div
@@ -67,12 +71,29 @@ export function FlightControls({
         mapOpen ? 'hidden md:flex' : 'flex'
       }`}
     >
-      {/* Left side: Translucent Throttle Lever + optional Voice PTT button */}
+      {/* Left side: Translucent Long-Throw Throttle Lever (1% precision) + optional Voice PTT button */}
       <div className="flex items-end gap-2 pointer-events-auto">
-        <div className="flex flex-col items-center gap-1">
-          <div className="font-mono text-[9px] font-bold text-[#EDF2F7] bg-[#0B0E11]/75 px-1.5 py-0.5 rounded tabular-nums">
+        <div
+          className={`flex-col items-center gap-1 ${
+            headsDownCockpit ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          <div className="font-mono text-[9.5px] font-bold text-[#EDF2F7] bg-[#0B0E11]/82 border border-[#334155]/80 px-1.5 py-0.5 rounded tabular-nums">
             THR {Math.round(snapshot.throttlePct)}%
           </div>
+          <button
+            id="btn-thr-up"
+            type="button"
+            aria-label="Increase throttle by 1 percent"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onThrottleChange(Math.min(100, Math.round(snapshot.throttlePct) + 1));
+            }}
+            className="w-9 lg:w-10 h-6 rounded bg-[#0B0E11]/78 hover:bg-[#1E293B] border border-[#475569]/80 text-[#E2E8F0] font-mono text-xs font-bold leading-none flex items-center justify-center cursor-pointer active:scale-95 transition"
+          >
+            +
+          </button>
           <div
             ref={thrRef}
             id="control-throttle"
@@ -98,20 +119,45 @@ export function FlightControls({
             onPointerCancel={() => {
               thrActiveRef.current = false;
             }}
-            className="relative w-8 lg:w-10 h-22 lg:h-28 rounded-full bg-[#0B0E11]/62 border border-[#475569]/75 backdrop-blur-sm cursor-ns-resize touch-none"
+            className="relative w-9 lg:w-11 h-[min(220px,36dvh)] sm:h-60 lg:h-64 rounded-full bg-[#0B0E11]/68 border border-[#475569]/80 backdrop-blur-sm cursor-ns-resize touch-none"
           >
+            {/* Subtle 10% scale ticks */}
+            {[10, 20, 30, 40, 50, 60, 70, 80, 90].map((tick) => (
+              <div
+                key={tick}
+                className={`absolute left-1.5 right-1.5 h-px pointer-events-none ${
+                  tick === 50 ? 'bg-[#94A3B8]/45' : 'bg-[#64748B]/30'
+                }`}
+                style={{ bottom: `${tick}%` }}
+              />
+            ))}
             {/* 240 kt nominal detent mark (~64%) */}
             <div
-              className="absolute inset-x-1.5 h-0.5 bg-[#10B981]/80"
+              className="absolute inset-x-1 h-0.5 bg-[#10B981]/90 pointer-events-none"
               style={{ bottom: '64%' }}
               title="240 kt cruise detent"
             />
             {/* Lever knob */}
             <div
-              className="absolute left-1/2 -translate-x-1/2 w-7 lg:w-8 h-3.5 lg:h-4 rounded-sm bg-[#334155] border border-[#CBD5E1] shadow-md"
-              style={{ bottom: `calc(${snapshot.throttlePct}% - 8px)` }}
+              className="absolute left-1/2 -translate-x-1/2 w-8 lg:w-9 h-3.5 rounded-sm bg-[#334155] border border-[#CBD5E1] shadow-md pointer-events-none"
+              style={{
+                bottom: `clamp(0px, calc(${snapshot.throttlePct}% - 7px), calc(100% - 14px))`,
+              }}
             />
           </div>
+          <button
+            id="btn-thr-down"
+            type="button"
+            aria-label="Decrease throttle by 1 percent"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onThrottleChange(Math.max(0, Math.round(snapshot.throttlePct) - 1));
+            }}
+            className="w-9 lg:w-10 h-6 rounded bg-[#0B0E11]/78 hover:bg-[#1E293B] border border-[#475569]/80 text-[#E2E8F0] font-mono text-xs font-bold leading-none flex items-center justify-center cursor-pointer active:scale-95 transition"
+          >
+            −
+          </button>
         </div>
 
         {/* Touch Hold-to-Talk Voice PTT button (visible when in Voice Mode) */}

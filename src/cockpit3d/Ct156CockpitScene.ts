@@ -40,6 +40,13 @@ export interface Ct156EngineHud {
   ioatC?: number;
   lights?: string[];
   blurred?: boolean;
+  gsKt?: number;
+  groundTrackDeg?: number;
+  targetTrackDeg?: number;
+  distNm?: number;
+  wpName?: string;
+  legTag?: string;
+  eteText?: string;
 }
 
 export interface Ct156CockpitHud {
@@ -86,6 +93,13 @@ function formatChronometer(snap: SimSnapshot): { clockText: string; clockPreIp: 
   return { clockText: `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`, clockPreIp: false };
 }
 
+function formatMmSs(totalSec: number): string {
+  const sec = Math.max(0, Math.round(totalSec));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function detectSoftwareWebGL(): boolean {
   try {
     const probe = document.createElement('canvas');
@@ -116,6 +130,10 @@ export function buildCockpitHud(snap: SimSnapshot): Ct156CockpitHud {
   if (snap.systems.hydraulics.status === 'caution') lights.push('HYD');
   if (snap.systems.oilPressure.status === 'caution') lights.push('OIL');
   if (snap.systems.engineTemp.status === 'caution') lights.push('ITT');
+
+  const wpName = !snap.ipCrossed ? 'IP' : snap.legNumber === 1 ? 'TP1' : 'TP2';
+  const eteSec = (distNm / Math.max(60, snap.groundSpeedKts)) * 3600;
+  const eteText = formatMmSs(eteSec);
 
   return {
     pitchDeg: snap.pitchDeg,
@@ -160,6 +178,13 @@ export function buildCockpitHud(snap: SimSnapshot): Ct156CockpitHud {
       ioatC: 14,
       lights,
       blurred,
+      gsKt: snap.groundSpeedKts,
+      groundTrackDeg: snap.groundTrackDeg,
+      targetTrackDeg: snap.plannedTrackDeg,
+      distNm,
+      wpName,
+      legTag: `LEG ${snap.legNumber}`,
+      eteText,
     },
   };
 }

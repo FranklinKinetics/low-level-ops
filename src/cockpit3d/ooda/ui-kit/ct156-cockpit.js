@@ -1536,6 +1536,7 @@ const ENGINE_WINDOWS = Object.freeze({
   ITT: { x: 408, y: 0, w: 360, h: 360 },
   NP: { x: 0, y: 408, w: 360, h: 360 },
   annun: { x: 368, y: 408, w: 512, h: 256 },
+  gps: { x: 368, y: 672, w: 520, h: 342 },
 });
 const LIVE_WINDOWS = Object.freeze({
   // Each window has its face's shape (the EADI and EHSI 0.9 wide to 1 tall; until V2.287 they were drawn 1.75 to 1 and
@@ -2188,14 +2189,13 @@ function drawInstrument(ctx, kind, b, h, inst = {}) {
       const er = Math.min(sc.w, sc.h) * 0.37;
       ehsi(ctx, sc.x + sc.w / 2, sc.y + sc.h * 0.58, er, h?.headingDeg, h?.targetTrackDeg);
       headingBox(ctx, sc.x + sc.w / 2, sc.y + sc.h * 0.1, sc.h * 0.062, h?.headingDeg);
-      const trkText = Number.isFinite(h?.targetTrackDeg)
-        ? `TRK ${String(Math.round(((h.targetTrackDeg % 360) + 360) % 360) || 360).padStart(3, '0')}`
-        : 'HDG ---';
-      const gsText = Number.isFinite(h?.gsKt) ? `GS ${Math.round(h.gsKt)} KT` : 'CRS ---';
+      const bugText = Number.isFinite(h?.targetTrackDeg)
+        ? String(Math.round(((h.targetTrackDeg % 360) + 360) % 360) || 360).padStart(3, '0')
+        : '---';
       const nmText = Number.isFinite(h?.distNm) ? `${h.distNm.toFixed(1)} NM` : '--- NM';
-      label(ctx, trkText, sc.x + sc.w * 0.03, sc.y + sc.h * 0.14, sc.h * 0.056, '#f084f0', 'left');
-      label(ctx, gsText, sc.x + sc.w * 0.97, sc.y + sc.h * 0.14, sc.h * 0.056, '#86efac', 'right');
-      label(ctx, 'FMS1', sc.x + sc.w * 0.03, sc.y + sc.h * 0.94, sc.h * 0.054, '#86efac', 'left');
+      label(ctx, `HDG ${bugText}`, sc.x + sc.w * 0.03, sc.y + sc.h * 0.14, sc.h * 0.056, '#f084f0', 'left');
+      label(ctx, `CRS ${bugText}`, sc.x + sc.w * 0.97, sc.y + sc.h * 0.14, sc.h * 0.056, '#86efac', 'right');
+      label(ctx, 'GPS', sc.x + sc.w * 0.03, sc.y + sc.h * 0.94, sc.h * 0.056, '#86efac', 'left');
       label(ctx, nmText, sc.x + sc.w * 0.97, sc.y + sc.h * 0.94, sc.h * 0.056, '#ffffff', 'right');
       break;
     }
@@ -2231,36 +2231,50 @@ function drawInstrument(ctx, kind, b, h, inst = {}) {
       knob(ctx, b.x + b.w * 0.62, b.y + b.h * 0.88, b.w * 0.15);
       break;
     }
-    case 'gps': { // the KLN 900 GPS: its two-page screen, the keys under it, a big knob each side
+    case 'gps': { // the KLN 900 GPS: live amber TRK, GS, DIS, DTK, ETE
       ctx.fillStyle = '#1b1e22'; ctx.fillRect(b.x, b.y, b.w, b.h);
       screws(ctx, b.x, b.y, b.w, b.h, b.h * 0.06, Math.max(1.5, b.h * 0.025));
-      const sc = screen(ctx, b.x + b.w * 0.18, b.y + b.h * 0.08, b.w * 0.64, b.h * 0.46, '#0a0f0b');
-      const t = sc.h * 0.12, mid = sc.x + sc.w * 0.52, col = '#ffb13b';
-      ctx.strokeStyle = col; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(mid, sc.y + 2); ctx.lineTo(mid, sc.y + sc.h * 0.84); ctx.moveTo(sc.x + 2, sc.y + sc.h * 0.84); ctx.lineTo(sc.x + sc.w - 2, sc.y + sc.h * 0.84); ctx.stroke();
-      // The tool's home field as the active waypoint; the sim has no GPS numbers, so they are dashes.
-      label(ctx, '\u2192CYMJ', sc.x + sc.w * 0.04, sc.y + sc.h * 0.1, t, col, 'left');
-      [['DIS', '---NM'], ['GS', '---KT'], ['ETE', '--:--'], ['BRG', '---\u00b0']].forEach(([a, v], k) => {
-        const y = sc.y + sc.h * (0.27 + k * 0.15);
-        label(ctx, a, sc.x + sc.w * 0.04, y, t, col, 'left');
-        label(ctx, v, mid - sc.w * 0.03, y, t, col, 'right');
+      const sc = screen(ctx, b.x + b.w * 0.14, b.y + b.h * 0.06, b.w * 0.72, b.h * 0.54, '#080c09');
+      const t = sc.h * 0.155, mid = sc.x + sc.w * 0.55, col = '#ffc04d';
+      const fmtDeg = (v) =>
+        Number.isFinite(v)
+          ? `${String(Math.round(((v % 360) + 360) % 360) || 360).padStart(3, '0')}\u00b0`
+          : '---\u00b0';
+      const trkVal = fmtDeg(h?.groundTrackDeg);
+      const dtkVal = fmtDeg(h?.targetTrackDeg);
+      const gsVal = Number.isFinite(h?.gsKt) ? `${Math.round(h.gsKt)}KT` : '---KT';
+      const disVal = Number.isFinite(h?.distNm) ? `${h.distNm.toFixed(1)}NM` : '---NM';
+      const wp = h?.wpName ?? 'TP1';
+      const legTag = h?.legTag ?? 'LEG 1';
+      const eteVal = h?.eteText ?? '--:--';
+      ctx.strokeStyle = col; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(mid, sc.y + 2); ctx.lineTo(mid, sc.y + sc.h * 0.83); ctx.moveTo(sc.x + 2, sc.y + sc.h * 0.83); ctx.lineTo(sc.x + sc.w - 2, sc.y + sc.h * 0.83); ctx.stroke();
+      // Left page: live TRK, GS, DIS
+      label(ctx, `\u2192 ${wp}`, sc.x + sc.w * 0.03, sc.y + sc.h * 0.12, t * 0.96, col, 'left');
+      [['TRK', trkVal], ['GS', gsVal], ['DIS', disVal]].forEach(([a, v], k) => {
+        const y = sc.y + sc.h * (0.34 + k * 0.21);
+        label(ctx, a, sc.x + sc.w * 0.03, y, t * 0.92, col, 'left');
+        label(ctx, v, mid - sc.w * 0.03, y, t * 1.02, '#ffe08a', 'right');
       });
-      label(ctx, 'CYMJ', mid + sc.w * 0.04, sc.y + sc.h * 0.1, t, col, 'left');
-      label(ctx, 'N --\u00b0--.--\'', mid + sc.w * 0.04, sc.y + sc.h * 0.42, t, col, 'left');
-      label(ctx, 'W ---\u00b0--.--\'', mid + sc.w * 0.04, sc.y + sc.h * 0.57, t, col, 'left');
-      label(ctx, 'NAV 1', sc.x + sc.w * 0.04, sc.y + sc.h * 0.92, t * 0.85, col, 'left');
-      label(ctx, 'ENR-LEG', sc.x + sc.w * 0.5, sc.y + sc.h * 0.92, t * 0.85, col);
-      label(ctx, 'APT 1', sc.x + sc.w * 0.96, sc.y + sc.h * 0.92, t * 0.85, col, 'right');
+      // Right page: DTK & ETE
+      label(ctx, legTag, mid + sc.w * 0.04, sc.y + sc.h * 0.12, t * 0.9, col, 'left');
+      label(ctx, 'DTK', mid + sc.w * 0.04, sc.y + sc.h * 0.34, t * 0.86, col, 'left');
+      label(ctx, dtkVal, sc.x + sc.w * 0.97, sc.y + sc.h * 0.34, t * 0.98, '#ffe08a', 'right');
+      label(ctx, 'ETE', mid + sc.w * 0.04, sc.y + sc.h * 0.56, t * 0.86, col, 'left');
+      label(ctx, eteVal, sc.x + sc.w * 0.97, sc.y + sc.h * 0.56, t * 0.96, '#ffe08a', 'right');
+      label(ctx, 'NAV 1', sc.x + sc.w * 0.03, sc.y + sc.h * 0.92, t * 0.72, col, 'left');
+      label(ctx, 'ENR-LEG', sc.x + sc.w * 0.52, sc.y + sc.h * 0.92, t * 0.72, col);
+      label(ctx, 'GPS', sc.x + sc.w * 0.97, sc.y + sc.h * 0.92, t * 0.72, col, 'right');
       for (const [k, name] of ['\u2192D', 'CLR', 'ENT', 'MSG', 'ALT', 'NRST'].entries()) {
-        const x = b.x + b.w * (0.27 + (k % 3) * 0.17), y = b.y + b.h * (k < 3 ? 0.62 : 0.76);
-        ctx.fillStyle = '#3c4147'; ctx.fillRect(x, y, b.w * 0.12, b.h * 0.1);
-        label(ctx, name, x + b.w * 0.06, y + b.h * 0.05, b.h * 0.045, INK);
+        const x = b.x + b.w * (0.27 + (k % 3) * 0.17), y = b.y + b.h * (k < 3 ? 0.65 : 0.78);
+        ctx.fillStyle = '#3c4147'; ctx.fillRect(x, y, b.w * 0.12, b.h * 0.095);
+        label(ctx, name, x + b.w * 0.06, y + b.h * 0.048, b.h * 0.043, INK);
       }
-      for (const [x, y, name] of [[0.09, 0.3, 'CRSR'], [0.91, 0.3, 'CRSR']]) {
-        ctx.fillStyle = '#3c4147'; ctx.fillRect(b.x + b.w * (x - 0.05), b.y + b.h * y, b.w * 0.1, b.h * 0.1);
-        label(ctx, name, b.x + b.w * x, b.y + b.h * (y + 0.05), b.h * 0.04, INK);
+      for (const [x, y, name] of [[0.075, 0.3, 'CRSR'], [0.925, 0.3, 'CRSR']]) {
+        ctx.fillStyle = '#3c4147'; ctx.fillRect(b.x + b.w * (x - 0.045), b.y + b.h * y, b.w * 0.09, b.h * 0.1);
+        label(ctx, name, b.x + b.w * x, b.y + b.h * (y + 0.05), b.h * 0.036, INK);
       }
-      knob(ctx, b.x + b.w * 0.09, b.y + b.h * 0.72, b.h * 0.12); knob(ctx, b.x + b.w * 0.91, b.y + b.h * 0.72, b.h * 0.12);
+      knob(ctx, b.x + b.w * 0.075, b.y + b.h * 0.73, b.h * 0.115); knob(ctx, b.x + b.w * 0.925, b.y + b.h * 0.73, b.h * 0.115);
       ctx.fillStyle = '#c9ced4'; ctx.fillRect(b.x + b.w * 0.3, b.y + b.h * 0.92, b.w * 0.4, b.h * 0.02);
       break;
     }
@@ -2531,6 +2545,7 @@ function drawEngineLive(ctx, engine) {
   ctx.clearRect(0, 0, ATLAS.width, ATLAS.height);
   for (const [name, win] of Object.entries(ENGINE_WINDOWS)) {
     if (name === 'annun') annunciatorPanel(ctx, win, engine ? new Set(engine.lights ?? []) : null);
+    else if (name === 'gps') drawInstrument(ctx, 'gps', win, engine ?? {});
     else engineDisplay(ctx, screen(ctx, win.x, win.y, win.w, win.h, '#050709'), name, engine ?? null);
   }
 }
@@ -2539,7 +2554,16 @@ function drawEngineLive(ctx, engine) {
 function engineKey(engine) {
   if (!engine) return 'none';
   const r = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x');
-  return [...Object.keys(ENGINE_LIVE).map((k) => r(engine[k])), [...(engine.lights ?? [])].sort().join(',')].join('|');
+  return [
+    ...Object.keys(ENGINE_LIVE).map((k) => r(engine[k])),
+    [...(engine.lights ?? [])].sort().join(','),
+    Math.round(engine.gsKt ?? -1),
+    Math.round(engine.groundTrackDeg ?? -1),
+    Math.round(engine.targetTrackDeg ?? -1),
+    Math.round((engine.distNm ?? -1) * 10),
+    engine.wpName ?? '',
+    engine.eteText ?? '',
+  ].join('|');
 }
 
 /** What the panel shows, rounded to what it can show: a change smaller than this doesn't redraw it. */
@@ -3646,7 +3670,7 @@ function attachScreens(THREE, c) {
       .filter(([name]) => name.startsWith('front.'))
       .map(([name, s]) => ({ name, key: name.split('.')[1], ...s }))
       .filter((s) => !(hasHandleStripes && s.kind === 'emerGear'));
-    const engineKind = (s) => s.kind === 'eng' || s.kind === 'annun';
+    const engineKind = (s) => s.kind === 'eng' || s.kind === 'annun' || s.kind === 'gps';
     const span = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     // The static faces' picture: one window per name (front and rear share), packed from the rectangles' sizes.
     const sizes = new Map();
@@ -3666,7 +3690,7 @@ function attachScreens(THREE, c) {
     for (const s of list) {
       let into, win, size;
       if (liveWindowOf(s)) [into, win, size] = ['live', liveWindowOf(s), ATLAS];
-      else if (engineKind(s)) [into, win, size] = ['engine', ENGINE_WINDOWS[s.kind === 'annun' ? 'annun' : s.key.toUpperCase()], ATLAS];
+      else if (engineKind(s)) [into, win, size] = ['engine', ENGINE_WINDOWS[s.kind === 'annun' ? 'annun' : s.kind === 'gps' ? 'gps' : s.key.toUpperCase()], ATLAS];
       else [into, win, size] = ['static', windows[s.key], { width: W, height: Math.max(4, height) }];
       quads[into].push({ corners: [s.tl, s.tr, s.br, s.bl], win, size, key: s.kind === 'annun' ? 'annun' : s.key, name: s.name });
       placed[s.name] = { mesh: `ct156-cockpit-screens-${into}`, quad: quads[into].length - 1 }; // where its quad is drawn
@@ -4227,15 +4251,13 @@ export function createCt156Cockpit(THREE, { doc = globalThis.document, keepPiece
       const liveKey = `${panelKey(hud)}|${faces.zulu}|${faces.serial}|${flapKey}`;
       const eng = engineOf(hud);
       const ek = engineKey(eng);
-      const blurFlag = Boolean(hud?.blurred);
-      if (group.userData._lastBlurFlag !== blurFlag) {
-        group.userData._lastBlurFlag = blurFlag;
-        const tint = blurFlag ? 0x9aa6b5 : 0xffffff;
-        liveMat.color.setHex(tint);
-        engineMat.color.setHex(tint);
+      if (group.userData._lastBlurFlag !== false) {
+        group.userData._lastBlurFlag = false;
+        liveMat.color.setHex(0xffffff);
+        engineMat.color.setHex(0xffffff);
       }
-      const liveCadenceMs = mobile ? 320 : level === 'high' ? PANEL_LIVE_HIGH_REDRAW_MS : PANEL_REDRAW_MS;
-      const engCadenceMs = mobile ? 360 : PANEL_REDRAW_MS;
+      const liveCadenceMs = level === 'high' ? PANEL_LIVE_HIGH_REDRAW_MS : PANEL_REDRAW_MS;
+      const engCadenceMs = PANEL_REDRAW_MS;
       const liveDue = liveKey !== shownLiveKey && nowMs - shownLiveAt >= liveCadenceMs;
       const engDue = ek !== shownEngineKey && nowMs - shownEngineAt >= engCadenceMs;
       if (!liveDue && !engDue) return false;

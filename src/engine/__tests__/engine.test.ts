@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
 import { bearingAndDistanceNm, destinationPoint, formatSmmTime, projectOnLeg } from '../geo';
 import { buildCameraBasis, latLngToNormMercator, projectWorldPoint } from '../PrairieRenderer3D';
-import { buildLegDogBox, buildLegSpotHeights, computeRouteMsaFt, getRouteById } from '../routes';
+import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt, getRouteById } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
 
@@ -429,5 +429,86 @@ describe('PrairieRenderer3D 6-DOF camera projection', () => {
     // Looking down moves the forward horizon UP on screen (positive ndcY)
     const pHorizon = projectWorldPoint(lookDn, 0, 0, -100000)!;
     expect(pHorizon.ndcY).toBeGreaterThan(0.4);
+  });
+});
+
+describe('Charted towers, 10s map study, and nearby moving traffic', () => {
+  it('generates 3 deterministic charted towers per leg with valid MSL tops and clear of dog boxes', () => {
+    const route = getRouteById('buffalo-pound');
+    for (let i = 0; i < 2; i++) {
+      const leg = route.legs[i];
+      const towers = buildLegTowers(leg);
+      const dogBox = buildLegDogBox(leg, i as 0 | 1, i * leg.durationSec, route.initialFuelLb);
+      expect(towers).toHaveLength(3);
+      for (const tw of towers) {
+        expect(tw.heightFt).toBeGreaterThanOrEqual(300);
+        expect(tw.mslTopFt).toBeGreaterThan(leg.terrainElevation.minFt + tw.heightFt - 10);
+        expect(tw.mslTopFt).toBeLessThanOrEqual(leg.terrainElevation.maxFt + tw.heightFt + 10);
+        const distFromDogBox = bearingAndDistanceNm(tw.point, dogBox.anchorPoint).distanceNm;
+        expect(distFromDogBox).toBeGreaterThan(1.0);
+      }
+    }
+  });
+
+  it('freezes flight clock and heads-down penalty during 10s map study and exits cleanly on skipMapStudy', () => {
+    const engine = new SimEngine();
+    engine.startSortie({
+      difficulty: 'crawl',
+      route: getRouteById('buffalo-pound'),
+      seed: 15,
+      startMapStudy: true,
+    });
+    engine.stopLoop();
+
+    const s0 = engine.getSnapshot();
+    expect(s0.mapStudyRemainingSec).toBeCloseTo(10, 1);
+    expect(s0.focusZone).toBe('map');
+
+    stepSeconds(engine, 4);
+    const sMid = engine.getSnapshot();
+    expect(sMid.mapStudyRemainingSec).toBeCloseTo(6, 1);
+    expect(sMid.legSimTime).toBeCloseTo(-10, 2);
+    expect(sMid.headsDownDurationSec).toBe(0);
+    expect(sMid.totalSimTime).toBe(0);
+
+    engine.skipMapStudy();
+    const sAfter = engine.getSnapshot();
+    expect(sAfter.mapStudyRemainingSec).toBe(0);
+    expect(sAfter.focusZone).toBe('outside');
+    expect(sAfter.headsDownDurationSec).toBe(0);
+
+    stepSeconds(engine, 2);
+    expect(engine.getSnapshot().legSimTime).toBeCloseTo(-8, 1);
+  });
+
+  it('spawns geodetic charted towers and moving nearby aircraft that can be acknowledged cleanly', () => {
+    const engine = new SimEngine();
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('buffalo-pound'), seed: 21 });
+    engine.stopLoop();
+
+    const s0 = engine.getSnapshot();
+    const initialTower = s0.activeHazards.find((h) => h.kind === 'tower' && h.chartedTowerId);
+    const initialTraffic = s0.activeHazards.find((h) => h.kind === 'traffic' && h.isAmbient);
+    expect(initialTower?.geoPoint).toBeDefined();
+    expect(initialTraffic?.geoPoint).toBeDefined();
+
+    const startLat = initialTraffic!.geoPoint!.lat;
+    const startLng = initialTraffic!.geoPoint!.lng;
+    stepSeconds(engine, 5);
+    const movedTraffic = engine.getSnapshot().activeHazards.find((h) => h.id === initialTraffic!.id);
+    expect(movedTraffic?.geoPoint).toBeDefined();
+    expect(
+      movedTraffic!.geoPoint!.lat !== startLat || movedTraffic!.geoPoint!.lng !== startLng,
+    ).toBe(true);
+
+    engine.acknowledgeHazard(initialTraffic!.id);
+    engine.acknowledgeHazard(initialTower!.id);
+    const afterAck = engine.getSnapshot().activeHazards;
+    expect(afterAck.find((h) => h.id === initialTraffic!.id)?.acknowledged).toBe(true);
+    expect(afterAck.find((h) => h.id === initialTower!.id)?.acknowledged).toBe(true);
+
+    // Ensure ambient traffic & towers never log missed-hazard penalties
+    engine.abortToDebrief();
+    expect(engine.getSnapshot().debrief!.hazardStats.missed).toBe(0);
   });
 });

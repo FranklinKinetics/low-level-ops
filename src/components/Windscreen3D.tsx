@@ -528,15 +528,30 @@ export function Windscreen3D({
           const nextHitboxes: HazardHitbox[] = [];
           const blinkOn = Math.floor(performance.now() / 260) % 2 === 0;
           let foundInFov: WindscreenHazard | null = null;
+          let foundScore = Infinity;
 
           for (const hz of snap.activeHazards as WindscreenHazard[]) {
             if (hz.missed) continue;
             const totalDur = Math.max(1, hz.passAt - hz.spawnedAt);
             const progress = clamp((snap.legSimTime - hz.spawnedAt) / totalDur, 0, 1);
-            const distM = (4.2 * (1 - progress) + 0.25) * 1852;
-            const hazardBearingDeg = (leg.plannedTrackDeg + hz.bearingOffsetDeg + 360) % 360;
-            const { x: wx, z: wz } = bearingDistToLocalXZ(hazardBearingDeg, distM);
-            const topAltM = hz.heightFt * 0.3048;
+
+            let wx: number;
+            let wz: number;
+            if (hz.geoPoint) {
+              const local = geoToLocalXZ(hz.geoPoint, smoothLatRef.current, smoothLngRef.current);
+              wx = local.x;
+              wz = local.z;
+            } else {
+              const distFallbackM = (4.2 * (1 - progress) + 0.25) * 1852;
+              const hazardBearingDeg = (leg.plannedTrackDeg + hz.bearingOffsetDeg + 360) % 360;
+              const local = bearingDistToLocalXZ(hazardBearingDeg, distFallbackM);
+              wx = local.x;
+              wz = local.z;
+            }
+
+            const distM = Math.hypot(wx, wz);
+            if (distM > 10500 || distM < 25) continue;
+            const topAltM = (hz.altitudeAglFt ?? hz.heightFt) * 0.3048;
 
             const pBase = projectWorldPoint(basis, wx, 0, wz);
             const pTop = projectWorldPoint(basis, wx, topAltM, wz);
@@ -545,92 +560,274 @@ export function Windscreen3D({
             const sBase = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
             const sTop = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
             const inFov =
-              Math.abs(pTop.ndcX) < 0.92 && Math.abs(pTop.ndcY) < 0.92 &&
+              Math.abs(pTop.ndcX) < 0.92 &&
+              Math.abs(pTop.ndcY) < 0.92 &&
               pTop.depthM > 40;
 
             if (hz.kind === 'tower') {
-              // Authentic red-and-white striped 3D guyed lattice tower with 3 steel guy wires
+              // True 3-legged triangular tapered 3D lattice truss tower
               const numSegs = 6;
-              const pxH = Math.max(14, Math.hypot(sBase.x - sTop.x, sBase.y - sTop.y));
-              const towerW = clamp(pxH * 0.055, 2.2, 6.5);
+              const baseR = 9.0;
+              const topR = 2.2;
+              const legAngles = [0, 120, 240].map((a) => (a + hz.bearingOffsetDeg) * DEG2RAD);
+              const pxH = Math.max(12, Math.hypot(sBase.x - sTop.x, sBase.y - sTop.y));
 
-              // Base concrete shack
+              // Subtle ground shadow polygon
+              const pShadowTip = projectWorldPoint(basis, wx + topAltM * 0.55, 0.2, wz + topAltM * 0.28);
+              if (pShadowTip) {
+                const sShTip = ndcToScreen(pShadowTip.ndcX, pShadowTip.ndcY, w, h);
+                ctx.save();
+                ctx.strokeStyle = 'rgba(15, 23, 42, 0.26)';
+                ctx.lineWidth = clamp(pxH * 0.045, 2, 7);
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(sBase.x, sBase.y);
+                ctx.lineTo(sShTip.x, sShTip.y);
+                ctx.stroke();
+                ctx.restore();
+              }
+
+              // Concrete base equipment shack
+              const shackW = clamp(pxH * 0.09, 4, 14);
               ctx.fillStyle = '#d6d3d1';
-              ctx.fillRect(sBase.x - towerW * 1.4, sBase.y - towerW * 0.9, towerW * 2.8, towerW * 0.9);
+              ctx.strokeStyle = '#57534e';
+              ctx.lineWidth = 0.8;
+              ctx.fillRect(sBase.x - shackW * 0.9, sBase.y - shackW * 0.55, shackW * 1.8, shackW * 0.55);
+              ctx.strokeRect(sBase.x - shackW * 0.9, sBase.y - shackW * 0.55, shackW * 1.8, shackW * 0.55);
 
-              // 3 ground-anchored diagonal steel guy wires from 75% height to ±140 m radius
-              const guyAttachX = sBase.x + (sTop.x - sBase.x) * 0.78;
-              const guyAttachY = sBase.y + (sTop.y - sBase.y) * 0.78;
-              ctx.strokeStyle = 'rgba(71, 85, 105, 0.55)';
-              ctx.lineWidth = 0.9;
-              for (const angDeg of [0, 120, 240]) {
-                const ar = (angDeg + hz.bearingOffsetDeg) * DEG2RAD;
-                const pAnchor = projectWorldPoint(basis, wx + Math.sin(ar) * 140, 0, wz - Math.cos(ar) * 140);
-                if (pAnchor) {
-                  const sAnchor = ndcToScreen(pAnchor.ndcX, pAnchor.ndcY, w, h);
-                  ctx.beginPath();
-                  ctx.moveTo(guyAttachX, guyAttachY);
-                  ctx.lineTo(sAnchor.x, sAnchor.y);
-                  ctx.stroke();
+              // Two tiers of 3 ground-anchored diagonal steel guy wires (45% and 80% height -> 135m piers)
+              ctx.strokeStyle = 'rgba(51, 65, 85, 0.48)';
+              ctx.lineWidth = 0.85;
+              for (const attachFrac of [0.45, 0.80]) {
+                const pAttach = projectWorldPoint(basis, wx, topAltM * attachFrac, wz);
+                if (!pAttach) continue;
+                const sAttach = ndcToScreen(pAttach.ndcX, pAttach.ndcY, w, h);
+                const pierDist = attachFrac > 0.6 ? 135 : 85;
+                for (const ar of legAngles) {
+                  const pAnchor = projectWorldPoint(
+                    basis,
+                    wx + Math.sin(ar) * pierDist,
+                    0,
+                    wz - Math.cos(ar) * pierDist,
+                  );
+                  if (pAnchor) {
+                    const sAnchor = ndcToScreen(pAnchor.ndcX, pAnchor.ndcY, w, h);
+                    ctx.beginPath();
+                    ctx.moveTo(sAttach.x, sAttach.y);
+                    ctx.lineTo(sAnchor.x, sAnchor.y);
+                    ctx.stroke();
+                  }
                 }
               }
 
-              // Alternating red & white lattice tower sections
+              // Project 3 corner rings at every tier boundary
+              const rings: Array<Array<{ x: number; y: number } | null>> = [];
+              for (let i = 0; i <= numSegs; i++) {
+                const t = i / numSegs;
+                const y = topAltM * t;
+                const r = baseR + (topR - baseR) * t;
+                const ring = legAngles.map((ar) => {
+                  const pt = projectWorldPoint(basis, wx + Math.sin(ar) * r, y, wz - Math.cos(ar) * r);
+                  return pt ? ndcToScreen(pt.ndcX, pt.ndcY, w, h) : null;
+                });
+                rings.push(ring);
+              }
+
+              // Draw alternating red & white 3D triangular truss tiers (legs + horizontal struts + X-bracing)
+              const legStrokeW = clamp(pxH * 0.022, 1.3, 3.0);
+              const braceStrokeW = clamp(pxH * 0.012, 0.8, 1.8);
+              ctx.save();
+              ctx.lineCap = 'round';
               for (let i = 0; i < numSegs; i++) {
-                const t0 = i / numSegs;
-                const t1 = (i + 1) / numSegs;
-                const x0 = sBase.x + (sTop.x - sBase.x) * t0;
-                const y0 = sBase.y + (sTop.y - sBase.y) * t0;
-                const x1 = sBase.x + (sTop.x - sBase.x) * t1;
-                const y1 = sBase.y + (sTop.y - sBase.y) * t1;
-                ctx.strokeStyle = hz.acknowledged
+                const color = hz.acknowledged
                   ? '#10B981'
                   : i % 2 === 0
                     ? '#dc2626'
                     : '#f8fafc';
-                ctx.lineWidth = towerW * (1 - t0 * 0.35);
-                ctx.beginPath();
-                ctx.moveTo(x0, y0);
-                ctx.lineTo(x1, y1);
-                ctx.stroke();
+                const r0 = rings[i];
+                const r1 = rings[i + 1];
+
+                // Diagonal X-bracing & top horizontal tie
+                ctx.strokeStyle = color;
+                ctx.lineWidth = braceStrokeW;
+                for (let c = 0; c < 3; c++) {
+                  const cn = (c + 1) % 3;
+                  const a0 = r0[c];
+                  const b0 = r0[cn];
+                  const a1 = r1[c];
+                  const b1 = r1[cn];
+                  if (a0 && b1) {
+                    ctx.beginPath();
+                    ctx.moveTo(a0.x, a0.y);
+                    ctx.lineTo(b1.x, b1.y);
+                    ctx.stroke();
+                  }
+                  if (b0 && a1) {
+                    ctx.beginPath();
+                    ctx.moveTo(b0.x, b0.y);
+                    ctx.lineTo(a1.x, a1.y);
+                    ctx.stroke();
+                  }
+                  if (a1 && b1) {
+                    ctx.beginPath();
+                    ctx.moveTo(a1.x, a1.y);
+                    ctx.lineTo(b1.x, b1.y);
+                    ctx.stroke();
+                  }
+                }
+
+                // Primary 3 vertical corner legs
+                ctx.strokeStyle = color;
+                ctx.lineWidth = legStrokeW;
+                for (let c = 0; c < 3; c++) {
+                  const a0 = r0[c];
+                  const a1 = r1[c];
+                  if (a0 && a1) {
+                    ctx.beginPath();
+                    ctx.moveTo(a0.x, a0.y);
+                    ctx.lineTo(a1.x, a1.y);
+                    ctx.stroke();
+                  }
+                }
               }
+              ctx.restore();
 
-              // Thin dark steel lattice outline
-              ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-              ctx.lineWidth = 0.8;
-              ctx.beginPath();
-              ctx.moveTo(sBase.x, sBase.y);
-              ctx.lineTo(sTop.x, sTop.y);
-              ctx.stroke();
-
-              // Pulsing aviation obstruction strobe at top
+              // Pulsing aviation obstruction strobe with radial glow halo at apex
               if (hz.acknowledged || blinkOn) {
-                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ef4444';
+                const strobeR = hz.acknowledged ? 3.5 : clamp(pxH * 0.04, 2.8, 6.0);
+                if (!hz.acknowledged) {
+                  const halo = ctx.createRadialGradient(sTop.x, sTop.y, 0.5, sTop.x, sTop.y, strobeR * 3.2);
+                  halo.addColorStop(0, 'rgba(239, 68, 68, 0.95)');
+                  halo.addColorStop(0.4, 'rgba(239, 68, 68, 0.42)');
+                  halo.addColorStop(1, 'rgba(239, 68, 68, 0)');
+                  ctx.fillStyle = halo;
+                  ctx.beginPath();
+                  ctx.arc(sTop.x, sTop.y, strobeR * 3.2, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ff4d4d';
                 ctx.beginPath();
-                ctx.arc(sTop.x, sTop.y, hz.acknowledged ? 3 : clamp(pxH * 0.045, 2.5, 5.5), 0, Math.PI * 2);
+                ctx.arc(sTop.x, sTop.y, strobeR, 0, Math.PI * 2);
                 ctx.fill();
               }
             } else if (hz.kind === 'traffic') {
-              // Realistic crossing aircraft silhouette with nav/strobe light
-              const span = clamp(10 + progress * 22, 10, 32);
-              ctx.save();
-              ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#1e293b';
-              ctx.lineWidth = clamp(span * 0.14, 1.8, 3.6);
-              ctx.lineCap = 'round';
-              ctx.beginPath();
-              ctx.moveTo(sTop.x - span * 0.65, sTop.y);
-              ctx.lineTo(sTop.x + span * 0.65, sTop.y);
-              ctx.moveTo(sTop.x, sTop.y - span * 0.28);
-              ctx.lineTo(sTop.x, sTop.y + span * 0.18);
-              ctx.stroke();
-              if (hz.acknowledged || blinkOn) {
-                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ffffff';
+              // True 3D-projected moving aircraft oriented along hz.headingDeg
+              const acHdgRad = ((hz.headingDeg ?? (leg.plannedTrackDeg + 90)) % 360) * DEG2RAD;
+              const fx = Math.sin(acHdgRad);
+              const fz = -Math.cos(acHdgRad);
+              const rx = Math.cos(acHdgRad);
+              const rz = Math.sin(acHdgRad);
+              const halfSpan = clamp(Math.max(16, distM * 0.013), 16, 85);
+              const fuseFwd = halfSpan * 0.58;
+              const fuseAft = halfSpan * 0.72;
+              const finH = halfSpan * 0.34;
+              const stabSpan = halfSpan * 0.36;
+
+              const pNose = projectWorldPoint(basis, wx + fx * fuseFwd, topAltM, wz + fz * fuseFwd);
+              const pTail = projectWorldPoint(basis, wx - fx * fuseAft, topAltM, wz - fz * fuseAft);
+              const pWingL = projectWorldPoint(basis, wx - rx * halfSpan, topAltM, wz - rz * halfSpan);
+              const pWingR = projectWorldPoint(basis, wx + rx * halfSpan, topAltM, wz + rz * halfSpan);
+              const pTailTop = projectWorldPoint(basis, wx - fx * fuseAft, topAltM + finH, wz - fz * fuseAft);
+              const pStabL = projectWorldPoint(basis, wx - fx * fuseAft - rx * stabSpan, topAltM + finH * 0.12, wz - fz * fuseAft - rz * stabSpan);
+              const pStabR = projectWorldPoint(basis, wx - fx * fuseAft + rx * stabSpan, topAltM + finH * 0.12, wz - fz * fuseAft + rz * stabSpan);
+
+              const mainColor = hz.acknowledged ? '#10B981' : '#1e293b';
+              const topHighlight = hz.acknowledged ? '#6EE7B7' : '#e2e8f0';
+
+              if (pNose && pTail && pWingL && pWingR) {
+                const sNose = ndcToScreen(pNose.ndcX, pNose.ndcY, w, h);
+                const sTail = ndcToScreen(pTail.ndcX, pTail.ndcY, w, h);
+                const sWingL = ndcToScreen(pWingL.ndcX, pWingL.ndcY, w, h);
+                const sWingR = ndcToScreen(pWingR.ndcX, pWingR.ndcY, w, h);
+                const sTailTop = pTailTop ? ndcToScreen(pTailTop.ndcX, pTailTop.ndcY, w, h) : null;
+                const sStabL = pStabL ? ndcToScreen(pStabL.ndcX, pStabL.ndcY, w, h) : null;
+                const sStabR = pStabR ? ndcToScreen(pStabR.ndcX, pStabR.ndcY, w, h) : null;
+
+                const pxSpan = Math.max(12, Math.hypot(sWingR.x - sWingL.x, sWingR.y - sWingL.y));
+                ctx.save();
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                // Horizontal stabilizer
+                if (sStabL && sStabR) {
+                  ctx.strokeStyle = mainColor;
+                  ctx.lineWidth = clamp(pxSpan * 0.085, 1.5, 4.0);
+                  ctx.beginPath();
+                  ctx.moveTo(sStabL.x, sStabL.y);
+                  ctx.lineTo(sStabR.x, sStabR.y);
+                  ctx.stroke();
+                }
+
+                // Wings (dark base + sunlit top edge)
+                ctx.strokeStyle = mainColor;
+                ctx.lineWidth = clamp(pxSpan * 0.11, 2.2, 5.5);
                 ctx.beginPath();
-                ctx.arc(sTop.x - span * 0.6, sTop.y, 2.4, 0, Math.PI * 2);
-                ctx.arc(sTop.x + span * 0.6, sTop.y, 2.4, 0, Math.PI * 2);
+                ctx.moveTo(sWingL.x, sWingL.y);
+                ctx.lineTo(sWingR.x, sWingR.y);
+                ctx.stroke();
+
+                ctx.strokeStyle = topHighlight;
+                ctx.lineWidth = clamp(pxSpan * 0.04, 0.9, 1.9);
+                ctx.beginPath();
+                ctx.moveTo(sWingL.x, sWingL.y - 0.7);
+                ctx.lineTo(sWingR.x, sWingR.y - 0.7);
+                ctx.stroke();
+
+                // Fuselage
+                ctx.strokeStyle = mainColor;
+                ctx.lineWidth = clamp(pxSpan * 0.13, 2.6, 6.2);
+                ctx.beginPath();
+                ctx.moveTo(sNose.x, sNose.y);
+                ctx.lineTo(sTail.x, sTail.y);
+                ctx.stroke();
+
+                ctx.strokeStyle = topHighlight;
+                ctx.lineWidth = clamp(pxSpan * 0.05, 1.0, 2.2);
+                ctx.beginPath();
+                ctx.moveTo(sNose.x, sNose.y - 0.8);
+                ctx.lineTo(sTail.x, sTail.y - 0.8);
+                ctx.stroke();
+
+                // Vertical tailfin
+                if (sTailTop) {
+                  ctx.strokeStyle = mainColor;
+                  ctx.lineWidth = clamp(pxSpan * 0.09, 1.8, 4.2);
+                  ctx.beginPath();
+                  ctx.moveTo(sTail.x, sTail.y);
+                  ctx.lineTo(sTailTop.x, sTailTop.y);
+                  ctx.stroke();
+                }
+
+                // Port (red) & Starboard (green) nav lights
+                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#ef4444';
+                ctx.beginPath();
+                ctx.arc(sWingL.x, sWingL.y, clamp(pxSpan * 0.06, 2.0, 3.6), 0, Math.PI * 2);
                 ctx.fill();
+
+                ctx.fillStyle = hz.acknowledged ? '#10B981' : '#22c55e';
+                ctx.beginPath();
+                ctx.arc(sWingR.x, sWingR.y, clamp(pxSpan * 0.06, 2.0, 3.6), 0, Math.PI * 2);
+                ctx.fill();
+
+                // Blinking white wingtip strobes
+                if (blinkOn && !hz.acknowledged) {
+                  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+                  ctx.beginPath();
+                  ctx.arc(sWingL.x, sWingL.y, clamp(pxSpan * 0.11, 2.8, 5.2), 0, Math.PI * 2);
+                  ctx.arc(sWingR.x, sWingR.y, clamp(pxSpan * 0.11, 2.8, 5.2), 0, Math.PI * 2);
+                  ctx.fill();
+                }
+
+                // Emerald acknowledgement ring/brackets when spotted
+                if (hz.acknowledged) {
+                  ctx.strokeStyle = '#10B981';
+                  ctx.lineWidth = 1.6;
+                  ctx.beginPath();
+                  ctx.arc(sTop.x, sTop.y, Math.max(12, pxSpan * 0.65), 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+                ctx.restore();
               }
-              ctx.restore();
             } else {
               // Natural dark waterfowl flock V-formation
               ctx.strokeStyle = hz.acknowledged ? '#10B981' : '#1f2937';
@@ -652,9 +849,14 @@ export function Windscreen3D({
                 id: hz.id,
                 x: cx,
                 y: cy,
-                r: Math.max(38, 22 + progress * 22),
+                r: Math.max(42, 26 + progress * 22),
               });
-              if (!foundInFov) foundInFov = hz;
+              // Prioritize non-ambient hazards first, then closest to screen center
+              const score = (hz.isAmbient ? 10 : 0) + Math.hypot(pTop.ndcX, pTop.ndcY);
+              if (score < foundScore) {
+                foundScore = score;
+                foundInFov = hz;
+              }
             }
           }
           hitboxesRef.current = nextHitboxes;
@@ -852,10 +1054,18 @@ export function Windscreen3D({
             e.stopPropagation();
             onAcknowledgeHazard(inFovHazard.id);
           }}
-          className="absolute top-20 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-[#EF4444] text-white font-mono text-[11px] font-bold tracking-[0.05em] border border-[#FCA5A5] hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20"
+          className={`absolute top-20 left-1/2 -translate-x-1/2 px-3 py-1 rounded font-mono text-[11px] font-bold tracking-[0.05em] border hazard-pulse cursor-pointer flex items-center gap-1.5 shadow-lg z-20 ${
+            inFovHazard.kind === 'traffic'
+              ? 'bg-[#0284C7] text-white border-[#BAE6FD]'
+              : 'bg-[#EF4444] text-white border-[#FCA5A5]'
+          }`}
         >
           <AlertTriangle className="w-3.5 h-3.5" />
-          SPOT: {inFovHazard.label}
+          {inFovHazard.kind === 'traffic'
+            ? `SPOT TRAFFIC: ${inFovHazard.label}`
+            : inFovHazard.kind === 'tower'
+              ? `SPOT TOWER: ${inFovHazard.label}`
+              : `SPOT: ${inFovHazard.label}`}
         </button>
       )}
 

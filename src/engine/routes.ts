@@ -614,6 +614,53 @@ export function buildLegSpotHeights(leg: LegPlan): SpotHeight[] {
   return items.map((s) => (s.elevationFt === maxElev ? { ...s, isPeak: true } : s));
 }
 
+export interface ChartedTower {
+  id: string;
+  legNumber: 1 | 2;
+  point: GeoPoint;
+  distanceNm: number;
+  lateralNm: number;
+  heightFt: number;
+  mslTopFt: number;
+  label: string;
+  sector: 'primary' | 'secondary' | 'tertiary';
+}
+
+/** Generate 3 deterministic charted obstacle towers per leg, clear of IP/GS/TP, spot heights, and dog boxes. */
+export function buildLegTowers(leg: LegPlan): ChartedTower[] {
+  const specs: Array<{ distanceNm: number; lateralNm: number; heightFt: number }> =
+    leg.legNumber === 1
+      ? [
+          { distanceNm: 2.2, lateralNm: 0.42, heightFt: 320 },
+          { distanceNm: 6.6, lateralNm: -0.52, heightFt: 380 },
+          { distanceNm: 9.9, lateralNm: 0.62, heightFt: 300 },
+        ]
+      : [
+          { distanceNm: 2.5, lateralNm: -0.45, heightFt: 340 },
+          { distanceNm: 6.8, lateralNm: 0.55, heightFt: 410 },
+          { distanceNm: 10.2, lateralNm: -0.58, heightFt: 310 },
+        ];
+
+  return specs.map((sp, idx) => {
+    const alongPt = destinationPoint(leg.startPoint, leg.plannedTrackDeg, sp.distanceNm);
+    const perpBearing = (leg.plannedTrackDeg + (sp.lateralNm >= 0 ? 90 : 270)) % 360;
+    const point = destinationPoint(alongPt, perpBearing, Math.abs(sp.lateralNm));
+    const terrainFt = getTerrainElevationAt(leg, sp.distanceNm);
+    const mslTopFt = Math.round((terrainFt + sp.heightFt) / 5) * 5;
+    return {
+      id: `tw-l${leg.legNumber}-${idx}`,
+      legNumber: leg.legNumber,
+      point,
+      distanceNm: sp.distanceNm,
+      lateralNm: sp.lateralNm,
+      heightFt: sp.heightFt,
+      mslTopFt,
+      label: `${sp.heightFt}' CHARTED TOWER`,
+      sector: Math.abs(sp.lateralNm) <= 0.48 ? 'primary' : 'secondary',
+    };
+  });
+}
+
 export interface LegDogBox {
   legNumber: 1 | 2;
   anchorPoint: GeoPoint;

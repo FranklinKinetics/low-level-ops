@@ -2,12 +2,13 @@ import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Compass, Eye, Layers, Lock } from 'lucide-react';
 import { buildLegTickPoints, formatSmmTime } from '../engine/geo';
-import { buildLegDogBox, buildLegSpotHeights, computeRouteMsaFt } from '../engine/routes';
+import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt } from '../engine/routes';
 import type { FiveTSubItems, NextLegSubItems, SimSnapshot } from '../engine/types';
 
 interface VfrMapSheetProps {
   snapshot: SimSnapshot;
   onClose: () => void;
+  onSkipMapStudy?: () => void;
   onAdvanceFiveT: (item?: keyof FiveTSubItems) => void;
   onAdvanceTp: (item?: 'big' | 'medium' | 'small' | 'fallbackBigMed') => void;
   onAdvanceNextLeg: (item?: keyof NextLegSubItems) => void;
@@ -27,6 +28,7 @@ function getLegBounds(
 export function VfrMapSheet({
   snapshot,
   onClose,
+  onSkipMapStudy,
   onAdvanceFiveT,
   onAdvanceTp,
   onAdvanceNextLeg,
@@ -48,6 +50,7 @@ export function VfrMapSheet({
 
   const visible = snapshot.focusZone === 'map';
   const locked = snapshot.kneeboardLockedRemainingSec > 0;
+  const isMapStudy = snapshot.mapStudyRemainingSec > 0;
   const currentLeg = snapshot.route.legs[snapshot.legNumber - 1];
   const leg1 = snapshot.route.legs[0];
   const leg2 = snapshot.route.legs[1];
@@ -77,6 +80,7 @@ export function VfrMapSheet({
       const ticksL1 = buildLegTickPoints(leg1.startPoint, leg1.plannedTrackDeg, leg1.durationSec, leg1.distanceNm);
       const ticksL2 = buildLegTickPoints(leg2.startPoint, leg2.plannedTrackDeg, leg2.durationSec, leg2.distanceNm);
       const spotHeights = [...buildLegSpotHeights(leg1), ...buildLegSpotHeights(leg2)];
+      const towers = [...buildLegTowers(leg1), ...buildLegTowers(leg2)];
       const dogBoxes = [
         { leg: leg1, box: dogBoxL1 },
         { leg: leg2, box: dogBoxL2 },
@@ -259,6 +263,53 @@ export function VfrMapSheet({
             'paint-order': 'stroke',
           });
           txt.textContent = String(sh.elevationFt);
+        }
+
+        // Authentic VNC Red ^ Obstacle Tower Symbols (linked to exact 3D windscreen coordinates)
+        for (const tw of towers) {
+          const pt = p(tw.point);
+          const gTw = makeEl('g', {
+            'data-tower-symbol': tw.id,
+          });
+          const d = `M ${(pt.x - 6).toFixed(1)} ${(pt.y + 5).toFixed(1)} L ${pt.x.toFixed(1)} ${(pt.y - 7).toFixed(1)} L ${(pt.x + 6).toFixed(1)} ${(pt.y + 5).toFixed(1)}`;
+          // White halo inverted-V
+          makeEl('path', {
+            d,
+            fill: 'none',
+            stroke: 'rgba(255,255,255,0.95)',
+            'stroke-width': 4.4,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'miter',
+          }, gTw);
+          // Crisp red ^ symbol
+          makeEl('path', {
+            d,
+            fill: 'none',
+            stroke: '#dc2626',
+            'stroke-width': 2.2,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'miter',
+          }, gTw);
+          // Small red base dot
+          makeEl('circle', {
+            cx: pt.x.toFixed(1),
+            cy: (pt.y + 3.2).toFixed(1),
+            r: 1.4,
+            fill: '#dc2626',
+          }, gTw);
+          const lbl = makeEl('text', {
+            x: (pt.x + 7.5).toFixed(1),
+            y: (pt.y + 3.5).toFixed(1),
+            'font-family': '"JetBrains Mono", monospace',
+            'font-size': '8',
+            'font-weight': '800',
+            fill: '#dc2626',
+            stroke: 'rgba(255,255,255,0.95)',
+            'stroke-width': '3',
+            'stroke-linejoin': 'round',
+            'paint-order': 'stroke',
+          }, gTw);
+          lbl.textContent = `${tw.mslTopFt} (${tw.heightFt})`;
         }
 
         // Authentic CT-156 SMM Hollow Waypoint Symbols (underlying features stay visible!)
@@ -630,22 +681,33 @@ export function VfrMapSheet({
     <div className="fixed inset-0 top-11 z-30 pointer-events-none">
       <div
         id="vfr-map-sheet"
-        className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[60px] w-[94vw] h-[54dvh] max-h-[430px] md:left-auto md:translate-x-0 md:top-3 md:bottom-auto md:right-4 lg:right-6 md:w-[min(56vw,620px)] md:h-[min(56dvh,420px)] rounded-lg border-2 border-[#c9bba0]/80 bg-[#10151B]/95 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden"
+        className={
+          isMapStudy
+            ? 'pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-4 w-[95vw] h-[72dvh] max-h-[560px] md:top-4 md:bottom-auto md:w-[min(86vw,840px)] md:h-[min(74dvh,560px)] rounded-lg border-2 border-[#38BDF8]/85 bg-[#10151B]/97 shadow-[0_22px_58px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden'
+            : 'pointer-events-auto absolute left-1/2 -translate-x-1/2 bottom-[60px] w-[94vw] h-[54dvh] max-h-[430px] md:left-auto md:translate-x-0 md:top-3 md:bottom-auto md:right-4 lg:right-6 md:w-[min(56vw,620px)] md:h-[min(56dvh,420px)] rounded-lg border-2 border-[#c9bba0]/80 bg-[#10151B]/95 shadow-[0_18px_48px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden'
+        }
       >
         {/* Top Held-Up Chart Header */}
-        <div className="shrink-0 h-9 px-2.5 flex items-center justify-between gap-1.5 bg-[#141A21] border-b border-[#26313E]">
-          <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold min-w-0">
-            <span className="text-[#F59E0B] truncate">VFR MAP</span>
-            <span
-              className={`tabular-nums hidden sm:inline ${
-                snapshot.headsDownDurationSec >= 6 ? 'text-[#EF4444]' : 'text-[#FDE68A]'
-              }`}
-            >
-              {snapshot.headsDownDurationSec.toFixed(1)}s
-            </span>
+        <div className="shrink-0 h-9 px-2 sm:px-2.5 flex items-center justify-between gap-1 bg-[#141A21] border-b border-[#26313E]">
+          <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold min-w-0 shrink-0">
+            <span className="text-[#F59E0B] hidden sm:inline">VFR MAP</span>
+            <span className="text-[#F59E0B] sm:hidden">VFR</span>
+            {isMapStudy ? (
+              <span className="tabular-nums text-[#38BDF8] whitespace-nowrap hidden sm:inline">
+                STUDY {Math.ceil(snapshot.mapStudyRemainingSec)}s
+              </span>
+            ) : (
+              <span
+                className={`tabular-nums hidden sm:inline ${
+                  snapshot.headsDownDurationSec >= 6 ? 'text-[#EF4444]' : 'text-[#FDE68A]'
+                }`}
+              >
+                {snapshot.headsDownDurationSec.toFixed(1)}s
+              </span>
+            )}
             {/* Mobile MAP / FLOW CARD switch */}
             {!locked && (
-              <div className="flex md:hidden items-center rounded border border-[#334155] overflow-hidden ml-1">
+              <div className="flex md:hidden items-center rounded border border-[#334155] overflow-hidden shrink-0">
                 <button
                   type="button"
                   onClick={() => setMobileTab('map')}
@@ -677,16 +739,23 @@ export function VfrMapSheet({
                     setOrientation((o) => (o === 'track-up' ? 'north-up' : 'track-up'))
                   }
                   title="Toggle map orientation between direction of travel (Track-Up) and North-Up"
-                  className={`avionics-btn px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                  className={`avionics-btn px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                     orientation === 'track-up'
                       ? 'text-[#FDE68A] border-[#F59E0B]/70'
                       : 'text-[#CBD5E1] border-[#334155]'
                   }`}
                 >
                   <Compass className="w-3 h-3 shrink-0" />
-                  {orientation === 'track-up'
-                    ? `TRK UP ${String(currentLeg.plannedTrackDeg).padStart(3, '0')}°`
-                    : 'NORTH UP 000°'}
+                  <span className="hidden sm:inline">
+                    {orientation === 'track-up'
+                      ? `TRK UP ${String(currentLeg.plannedTrackDeg).padStart(3, '0')}°`
+                      : 'NORTH UP 000°'}
+                  </span>
+                  <span className="sm:hidden">
+                    {orientation === 'track-up'
+                      ? `TRK ${String(currentLeg.plannedTrackDeg).padStart(3, '0')}°`
+                      : 'N 000°'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -701,7 +770,7 @@ export function VfrMapSheet({
             <button
               id="btn-eyes-up"
               type="button"
-              onClick={onClose}
+              onClick={isMapStudy ? (onSkipMapStudy ?? onClose) : onClose}
               className="px-2 py-0.5 rounded bg-[#10B981]/20 border border-[#10B981] text-[#6EE7B7] font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer"
             >
               <Eye className="w-3 h-3 shrink-0" />
@@ -709,6 +778,37 @@ export function VfrMapSheet({
             </button>
           </div>
         </div>
+
+        {/* 10s Pre-Route Quick Map Study Countdown Banner */}
+        {isMapStudy && (
+          <div
+            id="map-study-banner"
+            className="shrink-0 px-3 py-2 bg-[#0C2233] border-b border-[#38BDF8]/60 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="font-mono text-[11px] font-extrabold text-[#BAE6FD] tracking-[0.05em] tabular-nums">
+                QUICK MAP STUDY · {Math.ceil(snapshot.mapStudyRemainingSec)}s
+              </div>
+              <div className="font-sans text-[10.5px] text-[#CBD5E1] leading-tight">
+                Study red <span className="font-mono font-bold text-[#F87171]">^</span> towers, dog boxes &amp; TP1/TP2 before launch
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#1E293B] overflow-hidden">
+                <div
+                  className="h-full bg-[#38BDF8] transition-[width] duration-100 ease-linear"
+                  style={{ width: `${Math.max(0, Math.min(100, (snapshot.mapStudyRemainingSec / 10) * 100))}%` }}
+                />
+              </div>
+            </div>
+            <button
+              id="btn-skip-map-study"
+              type="button"
+              onClick={() => onSkipMapStudy?.()}
+              className="shrink-0 px-3 py-1.5 rounded bg-[#10B981] hover:bg-[#34D399] text-[#052E1E] font-mono text-[11px] font-extrabold tracking-[0.05em] cursor-pointer shadow"
+            >
+              SKIP &amp; FLY
+            </button>
+          </div>
+        )}
 
         {locked ? (
           <div className="flex-1 flex items-center justify-center p-4">
@@ -776,7 +876,7 @@ export function VfrMapSheet({
               </div>
 
               <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/82 text-[#CBD5E1] font-mono text-[8px] sm:text-[8.5px] pointer-events-none z-[3]">
-                NO GPS DOT · • SPOT ELEV · DOG BOX: TRK/HDG/GS/FUEL
+                NO GPS DOT · • ELEV · <span className="text-[#F87171] font-bold">^</span> TOWER · DOG BOX
               </div>
             </div>
 

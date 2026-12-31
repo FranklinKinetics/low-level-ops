@@ -1,6 +1,6 @@
 import { buildChaosSchedule } from './ChaosScheduler';
-import { destinationPoint, projectOnLeg } from './geo';
-import { getTerrainElevationAt, HARVARD_BURN_LB_PER_SEC, pickRandomRoute } from './routes';
+import { bearingAndDistanceNm, destinationPoint, projectOnLeg } from './geo';
+import { buildLegTowers, getTerrainElevationAt, HARVARD_BURN_LB_PER_SEC, pickRandomRoute, type ChartedTower } from './routes';
 import { angleDiffDeg, formatSimTime, generateDebriefReport, normalizeDeg } from './ScoringEngine';
 import type {
   AlertBanner,
@@ -43,6 +43,22 @@ const TELEMETRY_INTERVAL_SEC = 0.5;
 const LEG_DISTANCE_TARGET_NM = 12.0;
 const LEG_TIMEOUT_SEC = 195.0; // Safety cap if flying very slow
 const PRE_IP_SEC = 10.0; // 10s visual run-in prior to IP
+const MAP_STUDY_SEC = 10.0; // 10s pre-route quick map study
+
+const NEARBY_TRAFFIC_POOL: Array<{
+  label: string;
+  speedKts: number;
+  altitudeAglFt: number;
+  relBearingDeg: number;
+  distNm: number;
+  hdgOffsetDeg: number;
+}> = [
+  { label: "C-GAVT · C172 650'", speedKts: 115, altitudeAglFt: 650, relBearingDeg: 28, distNm: 1.9, hdgOffsetDeg: -95 },
+  { label: "HARVARD 24 · CT-156 800'", speedKts: 215, altitudeAglFt: 800, relBearingDeg: -42, distNm: 2.3, hdgOffsetDeg: 65 },
+  { label: "C-FBEL · B206 HELI 450'", speedKts: 110, altitudeAglFt: 450, relBearingDeg: 58, distNm: 2.0, hdgOffsetDeg: -115 },
+  { label: "C-FSKY · PA28 700'", speedKts: 125, altitudeAglFt: 700, relBearingDeg: -18, distNm: 2.5, hdgOffsetDeg: 110 },
+  { label: "C-GPRC · C182 550'", speedKts: 140, altitudeAglFt: 550, relBearingDeg: 72, distNm: 2.4, hdgOffsetDeg: -140 },
+];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -110,6 +126,11 @@ export class SimEngine {
   private lastTelemetryAt = -1;
   private fuelExactLb = 750;
   private ipCrossed = false;
+  private mapStudyRemainingSec = 0;
+  private legTowers: ChartedTower[] = [];
+  private spawnedTowerIds = new Set<string>();
+  private trafficSpawnedCount = 0;
+  private nextTrafficSpawnLegTime = -6;
 
   // Aircraft physics
   private lat = 50.435;
@@ -221,6 +242,16 @@ export class SimEngine {
         return;
       }
 
+      if (this.mapStudyRemainingSec > 0) {
+        this.mapStudyRemainingSec = Math.max(0, this.mapStudyRemainingSec - realDelta);
+        if (this.mapStudyRemainingSec <= 0) {
+          this.skipMapStudy();
+        } else {
+          this.emit();
+        }
+        return;
+      }
+
       this.accumulatorSec += realDelta * this.timeCompression;
       let stepped = false;
       while (this.accumulatorSec >= TICK_SEC) {
@@ -302,6 +333,7 @@ export class SimEngine {
     this.stopLoop();
     this.phase = 'preflight';
     this.paused = false;
+    this.mapStudyRemainingSec = 0;
     this.drawerTab = null;
     this.debrief = null;
     this.emit();
@@ -313,6 +345,7 @@ export class SimEngine {
     altitudeMode?: AltitudeMode;
     route?: RouteTemplate;
     seed?: number;
+    startMapStudy?: boolean;
   }): void {
     if (opts?.difficulty) this.difficulty = opts.difficulty;
     if (opts?.timeCompression) this.timeCompression = opts.timeCompression;
@@ -364,8 +397,10 @@ export class SimEngine {
     this.haalLapseLoggedThisGap = false;
     this.lowAltWarnCooldown = 0;
 
-    this.focusZone = 'outside';
-    this.drawerTab = null;
+    const useMapStudy = Boolean(opts?.startMapStudy);
+    this.mapStudyRemainingSec = useMapStudy ? MAP_STUDY_SEC : 0;
+    this.focusZone = useMapStudy ? 'map' : 'outside';
+    this.drawerTab = useMapStudy ? 'kneeboard' : null;
     this.headsDownDurationSec = 0;
     this.maxHeadsDownStareSec = 0;
     this.tunnelingLoggedThisStare = false;
@@ -381,6 +416,13 @@ export class SimEngine {
 
     this.schedule = buildChaosSchedule(this.difficulty, opts?.seed);
     this.activeHazards = [];
+    this.legTowers = buildLegTowers(leg1);
+    this.spawnedTowerIds.clear();
+    this.trafficSpawnedCount = 0;
+    this.nextTrafficSpawnLegTime = 22;
+    this.activateNearbyTowers();
+    this.spawnNearbyTraffic();
+
     this.activeRadio = null;
     this.radioBanner = null;
     this.visualDenial = null;
@@ -403,8 +445,26 @@ export class SimEngine {
     this.lastVoiceTranscript = '';
 
     this.logEvent('system', 'SORTIE_START', `Sortie launched: ${this.route.name} (${this.difficulty.toUpperCase()})`, 'info');
-    this.pushBanner(`RUN-IN (10s): HACK OVER ${this.route.ipVisualLandmark.toUpperCase()}`, 'info', 9);
+    if (useMapStudy) {
+      this.pushBanner('QUICK MAP STUDY (10s): Check red ^ towers, dog boxes & turn points', 'info', 10);
+    } else {
+      this.pushBanner(`RUN-IN (10s): HACK OVER ${this.route.ipVisualLandmark.toUpperCase()}`, 'info', 9);
+    }
     this.startLoop();
+    this.emit();
+  }
+
+  public skipMapStudy(): void {
+    if (this.phase !== 'flying' || this.mapStudyRemainingSec <= 0) return;
+    this.mapStudyRemainingSec = 0;
+    this.focusZone = 'outside';
+    this.drawerTab = null;
+    this.headsDownDurationSec = 0;
+    this.tunnelingLoggedThisStare = false;
+    this.haalScanAgeSec = 0;
+    this.lastWallMs = Date.now();
+    this.accumulatorSec = 0;
+    this.pushBanner(`RUN-IN (10s): HACK OVER ${this.route.ipVisualLandmark.toUpperCase()}`, 'info', 9);
     this.emit();
   }
 
@@ -417,6 +477,14 @@ export class SimEngine {
   /** Deterministic single fixed tick (default 0.1s). Exported for unit testing. */
   public step(dt: number = TICK_SEC): void {
     if (this.phase !== 'flying' || this.paused) return;
+
+    if (this.mapStudyRemainingSec > 0) {
+      this.mapStudyRemainingSec = Math.max(0, this.mapStudyRemainingSec - dt);
+      if (this.mapStudyRemainingSec <= 0) {
+        this.skipMapStudy();
+      }
+      return;
+    }
 
     this.totalSimTime += dt;
     this.legSimTime += dt;
@@ -582,9 +650,26 @@ export class SimEngine {
       this.activeRadio = null;
     }
 
-    // Update active hazards
+    // Activate charted leg towers & spawn/advance nearby moving traffic
+    this.activateNearbyTowers();
+    if (this.legSimTime >= this.nextTrafficSpawnLegTime) {
+      const ambientTrafficCount = this.activeHazards.filter((h) => h.isAmbient && h.kind === 'traffic').length;
+      if (ambientTrafficCount < 3) {
+        this.spawnNearbyTraffic();
+      }
+      this.nextTrafficSpawnLegTime = this.legSimTime + 32;
+    }
+
+    // Move ambient/geodetic traffic aircraft along their 3D tracks
     for (const h of this.activeHazards) {
-      if (!h.acknowledged && !h.missed && this.legSimTime >= h.passAt) {
+      if (h.geoPoint && h.headingDeg !== undefined && h.speedKts) {
+        h.geoPoint = destinationPoint(h.geoPoint, h.headingDeg, (h.speedKts / 3600) * dt);
+      }
+    }
+
+    // Update active hazards (ambient towers & nearby traffic do NOT trigger missed-hazard penalties)
+    for (const h of this.activeHazards) {
+      if (!h.isAmbient && !h.acknowledged && !h.missed && this.legSimTime >= h.passAt) {
         h.missed = true;
         this.hazardStats.missed++;
         this.logEvent('hazard', 'HAZARD_MISSED', `Passed ${h.label} without visual acknowledgement`, 'critical');
@@ -593,7 +678,21 @@ export class SimEngine {
         this.markDisruptionCleared(h.id);
       }
     }
-    this.activeHazards = this.activeHazards.filter((h) => this.legSimTime < h.passAt + 2.5);
+    this.activeHazards = this.activeHazards.filter((h) => {
+      if (h.isAmbient) {
+        if (this.legSimTime >= h.passAt) return false;
+        if (h.geoPoint) {
+          const distNm = bearingAndDistanceNm({ lat: this.lat, lng: this.lng }, h.geoPoint).distanceNm;
+          if (distNm > 6.5) return false;
+        }
+        if (h.chartedTowerId) {
+          const tw = this.legTowers.find((t) => t.id === h.chartedTowerId);
+          if (tw && this.legDistanceNm > tw.distanceNm + 1.0) return false;
+        }
+        return true;
+      }
+      return this.legSimTime < h.passAt + 2.5;
+    });
 
     // Update visual denial window
     if (this.visualDenial && this.visualDenial.active && this.legSimTime >= this.visualDenial.endTime) {
@@ -1028,6 +1127,11 @@ export class SimEngine {
   public setFocusZone(zone: FocusZone): void {
     if (this.phase !== 'flying') return;
 
+    if (this.mapStudyRemainingSec > 0 && zone === 'outside') {
+      this.skipMapStudy();
+      return;
+    }
+
     if (zone === 'map' && this.totalSimTime < this.kneeboardLockedUntil) {
       const rem = Math.ceil(this.kneeboardLockedUntil - this.totalSimTime);
       this.pushBanner(`VFR MAP LOCKED (${rem}s) — Skipped Leg 1 Next Leg Prep`, 'critical', 2.5);
@@ -1448,11 +1552,73 @@ export class SimEngine {
     target.acknowledgedAt = this.legSimTime;
     this.hazardStats.acknowledged++;
     this.registerHaalInput();
-    this.markDisruptionCleared(target.id);
+    if (!target.isAmbient) {
+      this.markDisruptionCleared(target.id);
+    }
     this.logEvent('hazard', 'HAZARD_ACK', `Spotted & acknowledged ${target.label}`, 'good');
     this.pushBanner(`VISUAL CLEAR: ${target.label}`, 'good', 3);
     this.callbacks.onAlertTone?.('gate');
     this.emit();
+  }
+
+  private activateNearbyTowers(): void {
+    const pos = { lat: this.lat, lng: this.lng };
+    for (const tw of this.legTowers) {
+      if (this.spawnedTowerIds.has(tw.id)) continue;
+      const distNm = bearingAndDistanceNm(pos, tw.point).distanceNm;
+      if (distNm <= 4.6) {
+        this.spawnedTowerIds.add(tw.id);
+        this.activeHazards.push({
+          id: tw.id,
+          kind: 'tower',
+          label: tw.label,
+          spawnedAt: this.legSimTime,
+          passAt: this.legSimTime + 90,
+          xOffset: Math.max(-0.6, Math.min(0.6, tw.lateralNm * 0.45)),
+          bearingOffsetDeg: tw.lateralNm * 18,
+          heightFt: tw.heightFt,
+          sector: tw.sector,
+          acknowledged: false,
+          acknowledgedAt: null,
+          missed: false,
+          geoPoint: { ...tw.point },
+          isAmbient: true,
+          chartedTowerId: tw.id,
+        });
+      }
+    }
+  }
+
+  private spawnNearbyTraffic(): void {
+    const leg = this.getCurrentLeg();
+    const tpl = NEARBY_TRAFFIC_POOL[this.trafficSpawnedCount % NEARBY_TRAFFIC_POOL.length];
+    const seq = this.trafficSpawnedCount++;
+    const absRel = Math.abs(tpl.relBearingDeg);
+    const sector: 'primary' | 'secondary' | 'tertiary' =
+      absRel <= 28 ? 'primary' : absRel <= 56 ? 'secondary' : 'tertiary';
+    const spawnBearing = normalizeDeg(leg.plannedTrackDeg + tpl.relBearingDeg);
+    const geoPoint = destinationPoint({ lat: this.lat, lng: this.lng }, spawnBearing, tpl.distNm);
+    const headingDeg = normalizeDeg(leg.plannedTrackDeg + tpl.hdgOffsetDeg);
+
+    this.activeHazards.push({
+      id: `tfc-l${this.legNumber}-${seq}`,
+      kind: 'traffic',
+      label: tpl.label,
+      spawnedAt: this.legSimTime,
+      passAt: this.legSimTime + 55,
+      xOffset: Math.max(-0.6, Math.min(0.6, tpl.relBearingDeg / 85)),
+      bearingOffsetDeg: tpl.relBearingDeg,
+      heightFt: tpl.altitudeAglFt,
+      altitudeAglFt: tpl.altitudeAglFt,
+      headingDeg,
+      speedKts: tpl.speedKts,
+      sector,
+      acknowledged: false,
+      acknowledgedAt: null,
+      missed: false,
+      geoPoint,
+      isAmbient: true,
+    });
   }
 
   // ── Internal helpers ───────────────────────────────────────────────────
@@ -1548,6 +1714,7 @@ export class SimEngine {
       revisedEtaSec: this.revisedEtaSec,
       ipCrossed: this.ipCrossed,
       preIpRemainingSec: this.legNumber === 1 && !this.ipCrossed ? Math.max(0, -this.legSimTime) : 0,
+      mapStudyRemainingSec: this.mapStudyRemainingSec,
 
       lat: this.lat,
       lng: this.lng,
@@ -1601,7 +1768,10 @@ export class SimEngine {
         oilPressure: { ...this.systems.oilPressure },
       },
 
-      activeHazards: this.activeHazards.map((h) => ({ ...h })),
+      activeHazards: this.activeHazards.map((h) => ({
+        ...h,
+        geoPoint: h.geoPoint ? { ...h.geoPoint } : undefined,
+      })),
       activeRadio: this.activeRadio ? { ...this.activeRadio } : null,
       radioBanner: this.radioBanner ? { ...this.radioBanner } : null,
       visualDenial: this.visualDenial ? { ...this.visualDenial } : null,

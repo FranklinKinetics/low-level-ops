@@ -330,6 +330,19 @@ export default function App() {
 
       const key = e.key.toLowerCase();
 
+      // During 10s pre-route Quick Map Study: Enter/Escape/Space skips straight to flying, block flight controls
+      if (engine.getSnapshot().mapStudyRemainingSec > 0) {
+        if (
+          e.key === 'Escape' ||
+          e.key === 'Enter' ||
+          (e.code === 'Space' && snap.inputMode !== 'voice')
+        ) {
+          e.preventDefault();
+          engine.skipMapStudy();
+        }
+        return;
+      }
+
       // Hold Space for Voice PTT
       if (e.code === 'Space' && snap.inputMode === 'voice') {
         e.preventDefault();
@@ -430,6 +443,7 @@ export default function App() {
       difficulty: overrideDiff ?? snap.difficulty,
       timeCompression: snap.timeCompression,
       route,
+      startMapStudy: true,
     });
   };
 
@@ -442,6 +456,7 @@ export default function App() {
       difficulty: snap.difficulty,
       timeCompression: snap.timeCompression,
       route: snap.route,
+      startMapStudy: true,
     });
   };
 
@@ -454,6 +469,7 @@ export default function App() {
       difficulty: nextDiff,
       timeCompression: snap.timeCompression,
       route: pickRandomRoute(),
+      startMapStudy: true,
     });
   };
 
@@ -606,6 +622,7 @@ export default function App() {
             <VfrMapSheet
               snapshot={snap}
               onClose={handleRecenterLook}
+              onSkipMapStudy={() => engine.skipMapStudy()}
               onAdvanceFiveT={(item) => engine.advanceFiveT(item)}
               onAdvanceTp={(item) => engine.advanceTpBrief(item)}
               onAdvanceNextLeg={(item: keyof NextLegSubItems | undefined) =>

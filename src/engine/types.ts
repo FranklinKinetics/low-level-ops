@@ -87,6 +87,12 @@ export interface WindscreenHazard {
   acknowledged: boolean;
   acknowledgedAt: number | null;
   missed: boolean;
+  geoPoint?: GeoPoint;
+  headingDeg?: number;
+  speedKts?: number;
+  altitudeAglFt?: number;
+  isAmbient?: boolean;
+  chartedTowerId?: string;
 }
 
 export interface RadioCallTemplate {
@@ -317,6 +323,7 @@ export interface SimSnapshot {
   revisedEtaSec: number | null;
   ipCrossed: boolean;
   preIpRemainingSec: number;
+  mapStudyRemainingSec: number;
 
   // Aircraft state
   lat: number;

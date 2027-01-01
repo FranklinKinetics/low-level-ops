@@ -131,11 +131,11 @@ export function FlightControls({
                 style={{ bottom: `${tick}%` }}
               />
             ))}
-            {/* 240 kt nominal detent mark (~64%) */}
+            {/* 240 kt nominal detent mark (60% TRQ) */}
             <div
               className="absolute inset-x-1 h-0.5 bg-[#10B981]/90 pointer-events-none"
-              style={{ bottom: '64%' }}
-              title="240 kt cruise detent"
+              style={{ bottom: '60%' }}
+              title="240 kt cruise detent (60% TRQ)"
             />
             {/* Lever knob */}
             <div
@@ -152,7 +152,7 @@ export function FlightControls({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              onThrottleChange(Math.max(0, Math.round(snapshot.throttlePct) - 1));
+              onThrottleChange(Math.max(15, Math.round(snapshot.throttlePct) - 1));
             }}
             className="w-9 lg:w-10 h-6 rounded bg-[#0B0E11]/78 hover:bg-[#1E293B] border border-[#475569]/80 text-[#E2E8F0] font-mono text-xs font-bold leading-none flex items-center justify-center cursor-pointer active:scale-95 transition"
           >

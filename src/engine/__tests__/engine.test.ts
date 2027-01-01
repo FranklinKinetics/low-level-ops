@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
+import { computeSunGlareIntensity } from '../../components/Windscreen3D';
 import { bearingAndDistanceNm, destinationPoint, formatSmmTime, projectOnLeg } from '../geo';
 import { buildCameraBasis, latLngToNormMercator, projectWorldPoint } from '../PrairieRenderer3D';
 import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt, getRouteById } from '../routes';
@@ -616,5 +617,55 @@ describe('Easy/Hard target mode & silent cockpit-driven workflow', () => {
     expect(Math.abs(angleDiffDeg(sTurned.headingDeg, route.legs[1].plannedTrackDeg))).toBeLessThan(
       Math.abs(angleDiffDeg(startHdg, route.legs[1].plannedTrackDeg)),
     );
+  });
+});
+
+describe('Single-heading sun glare & 1% TRQ = 2 kts IAS', () => {
+  it('maps each 1% torque change to exactly 2 kts of airspeed (60% TRQ = 240 KIAS)', () => {
+    const engine = new SimEngine();
+    engine.startSortie({ difficulty: 'crawl', route: getRouteById('buffalo-pound'), seed: 2 });
+    engine.stopLoop();
+
+    expect(engine.getSnapshot().torquePct).toBe(60);
+    expect(engine.getSnapshot().throttlePct).toBe(60);
+    expect(engine.getSnapshot().iasKts).toBe(240);
+
+    engine.setThrottlePct(61);
+    expect(engine.getSnapshot().torquePct).toBe(61);
+    expect(engine.getSnapshot().iasKts).toBe(242);
+
+    engine.setThrottlePct(55);
+    expect(engine.getSnapshot().torquePct).toBe(55);
+    expect(engine.getSnapshot().iasKts).toBe(230);
+
+    engine.setThrottlePct(72);
+    expect(engine.getSnapshot().torquePct).toBe(72);
+    expect(engine.getSnapshot().iasKts).toBe(264);
+
+    engine.adjustThrottle(2);
+    expect(engine.getSnapshot().torquePct).toBe(73);
+    expect(engine.getSnapshot().iasKts).toBe(266);
+  });
+
+  it('locks sun glare to a single compass heading and fades to zero away from it', () => {
+    const engine = new SimEngine();
+    const route = getRouteById('buffalo-pound');
+    engine.startSortie({ difficulty: 'run', route, seed: 3 });
+    engine.stopLoop();
+
+    // Run mode Leg 1 glare denial triggers at 140s post-IP (10s pre-IP + 142s = 152s)
+    stepSeconds(engine, 152);
+    const denial = engine.getSnapshot().visualDenial;
+    expect(denial?.active).toBe(true);
+    expect(denial?.kind).toBe('glare');
+    expect(denial?.sunHeadingDeg).toBeCloseTo((route.legs[0].plannedTrackDeg + 6) % 360, 1);
+
+    const sunHdg = denial!.sunHeadingDeg!;
+    expect(computeSunGlareIntensity(sunHdg, sunHdg)).toBeCloseTo(1.0, 3);
+    expect(computeSunGlareIntensity((sunHdg + 31) % 360, sunHdg)).toBeGreaterThan(0.2);
+    expect(computeSunGlareIntensity((sunHdg + 31) % 360, sunHdg)).toBeLessThan(0.7);
+    expect(computeSunGlareIntensity((sunHdg + 90) % 360, sunHdg)).toBe(0);
+    expect(computeSunGlareIntensity((sunHdg + 270) % 360, sunHdg)).toBe(0);
+    expect(computeSunGlareIntensity((sunHdg + 180) % 360, sunHdg)).toBe(0);
   });
 });

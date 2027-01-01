@@ -45,6 +45,13 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/** Directional sun glare intensity [0..1] anchored to one fixed world compass heading. */
+export function computeSunGlareIntensity(viewHeadingDeg: number, sunHeadingDeg: number): number {
+  const diff = Math.abs(angleDiffDeg(viewHeadingDeg, sunHeadingDeg));
+  if (diff >= 62) return 0;
+  return Math.pow(1 - diff / 62, 1.35);
+}
+
 function ndcToScreen(ndcX: number, ndcY: number, w: number, h: number): { x: number; y: number } {
   return {
     x: (ndcX * 0.5 + 0.5) * w,
@@ -916,13 +923,30 @@ export function Windscreen3D({
             const hy = projH ? clamp(ndcToScreen(projH.ndcX, projH.ndcY, w, h).y, 0, h) : h * 0.36;
 
             if (snap.visualDenial.kind === 'glare') {
-              const glare = ctx.createRadialGradient(w * 0.56, hy + 12, 18, w * 0.56, hy + 24, w * 0.45);
-              glare.addColorStop(0, 'rgba(255, 247, 205, 0.93)');
-              glare.addColorStop(0.35, 'rgba(254, 215, 130, 0.65)');
-              glare.addColorStop(0.75, 'rgba(251, 191, 36, 0.18)');
-              glare.addColorStop(1, 'rgba(251, 191, 36, 0)');
-              ctx.fillStyle = glare;
-              ctx.fillRect(0, 0, w, h);
+              const sunHdg = snap.visualDenial.sunHeadingDeg ?? leg.plannedTrackDeg;
+              const viewHdg = (smoothHdgRef.current + smoothLookYawRef.current + 360) % 360;
+              const intensity = computeSunGlareIntensity(viewHdg, sunHdg);
+              if (intensity > 0.01) {
+                const sunElevRad = 4.5 * DEG2RAD;
+                const sunDist = 100000;
+                const horiz = bearingDistToLocalXZ(sunHdg, sunDist * Math.cos(sunElevRad));
+                const pSun = projectWorldPoint(
+                  basis,
+                  horiz.x,
+                  sunDist * Math.sin(sunElevRad),
+                  horiz.z,
+                );
+                if (pSun) {
+                  const { x: gx, y: gy } = ndcToScreen(pSun.ndcX, pSun.ndcY, w, h);
+                  const glare = ctx.createRadialGradient(gx, gy, 18, gx, gy + 12, w * 0.45);
+                  glare.addColorStop(0, `rgba(255, 247, 205, ${(0.93 * intensity).toFixed(3)})`);
+                  glare.addColorStop(0.35, `rgba(254, 215, 130, ${(0.65 * intensity).toFixed(3)})`);
+                  glare.addColorStop(0.75, `rgba(251, 191, 36, ${(0.18 * intensity).toFixed(3)})`);
+                  glare.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                  ctx.fillStyle = glare;
+                  ctx.fillRect(0, 0, w, h);
+                }
+              }
             } else {
               const haze = ctx.createLinearGradient(0, hy - 40, 0, h);
               haze.addColorStop(0, 'rgba(180, 192, 204, 0.58)');
@@ -1082,7 +1106,9 @@ export function Windscreen3D({
           className="absolute top-12 right-3 px-2.5 py-1 rounded bg-[#0B0E11]/88 border border-[#F59E0B] font-mono text-[10px] font-semibold text-[#FCD34D] flex items-center gap-1.5 pointer-events-none z-20"
         >
           <EyeOff className="w-3.5 h-3.5" />
-          {activeDenial.kind === 'glare' ? 'SUN GLARE' : 'WEATHER HAZE'} — USE FALLBACK
+          {activeDenial.kind === 'glare'
+            ? `SUN GLARE (${String(Math.round(activeDenial.sunHeadingDeg ?? snapshot.plannedTrackDeg)).padStart(3, '0')}°) — USE FALLBACK`
+            : 'WEATHER HAZE — USE FALLBACK'}
         </div>
       )}
 

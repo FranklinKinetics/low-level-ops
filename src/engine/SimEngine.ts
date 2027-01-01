@@ -150,8 +150,8 @@ export class SimEngine {
   private stickY = 0;
   private bankDeg = 0;
   private pitchDeg = 0;
-  private throttlePct = 64; // ~240 kt IAS target (170 + 64/100 * 110)
-  private torquePct = 64;
+  private throttlePct = 60; // 60% TRQ = 240 kt IAS (1% TRQ = 2 kts: 120 + torquePct * 2)
+  private torquePct = 60;
   private iasKts = 240;
   private windHeadwindKts = 0;
   private crosswindDriftDeg = 0;
@@ -403,8 +403,8 @@ export class SimEngine {
     this.stickY = 0;
     this.bankDeg = 0;
     this.pitchDeg = 0;
-    this.throttlePct = 64;
-    this.torquePct = 64;
+    this.throttlePct = 60;
+    this.torquePct = 60;
     this.iasKts = 240;
     this.windHeadwindKts = 0;
     this.crosswindDriftDeg = 0;
@@ -578,16 +578,14 @@ export class SimEngine {
     if (Math.abs(this.stickX) < 0.01 && Math.abs(this.bankDeg) < 0.05) this.bankDeg = 0;
     if (Math.abs(this.stickY) < 0.01 && Math.abs(this.pitchDeg) < 0.05) this.pitchDeg = 0;
 
-    // Gently pull IAS toward commanded throttle only while throttle input differs from drift
-    const targetIas = clamp(170 + (this.throttlePct / 100) * 110, 180, 290);
+    // Exact power calibration: 60% TRQ = 240 KIAS, 1% TRQ = 2 KIAS (120 + torquePct * 2)
+    this.torquePct = Math.round(clamp(this.throttlePct, 15, 100));
+    const targetIas = clamp(120 + this.torquePct * 2, 150, 320);
     if (Math.abs(this.stickY) > 0.02) {
-      this.iasKts = clamp(this.iasKts + (targetIas - this.iasKts) * Math.min(1, dt * 0.6) - this.pitchDeg * 0.25 * dt + iasDrift, 180, 290);
+      this.iasKts = clamp(this.iasKts + (targetIas - this.iasKts) * Math.min(1, dt * 0.6) - this.pitchDeg * 0.25 * dt + iasDrift, 150, 320);
     } else {
-      this.iasKts = clamp(this.iasKts + iasDrift, 180, 290);
+      this.iasKts = clamp(this.iasKts + iasDrift, 150, 320);
     }
-    this.torquePct = Math.round(
-      clamp(this.throttlePct * 0.96 + (this.pitchDeg > 0 ? this.pitchDeg * 1.4 : 0), 15, 100),
-    );
 
     // Heading & ground track
     this.headingDeg = normalizeDeg(this.headingDeg + this.bankDeg * 0.44 * dt + hdgDrift);
@@ -906,13 +904,18 @@ export class SimEngine {
         this.callbacks.onAlertTone?.('hazard');
       } else if (ev.kind === 'visualDenial') {
         const duration = ev.payload.denialDuration ?? 26;
+        const denialKind = ev.payload.denialKind ?? 'glare';
         const denial: VisualDenial = {
           active: true,
-          kind: ev.payload.denialKind ?? 'glare',
+          kind: denialKind,
           target: ev.payload.denialTarget ?? 'tpSmall',
           startTime: this.legSimTime,
           endTime: this.legSimTime + duration,
           resolvedByFallback: false,
+          sunHeadingDeg:
+            denialKind === 'glare'
+              ? normalizeDeg(this.getCurrentLeg().plannedTrackDeg + 6)
+              : undefined,
         };
         this.visualDenial = denial;
         this.disruptionsSoFarThisLeg++;
@@ -1174,9 +1177,9 @@ export class SimEngine {
 
   public setThrottlePct(pct: number): void {
     if (this.phase !== 'flying') return;
-    this.throttlePct = clamp(pct, 0, 100);
-    this.iasKts = clamp(170 + (this.throttlePct / 100) * 110, 180, 290);
-    this.torquePct = Math.round(clamp(this.throttlePct * 0.96, 15, 100));
+    this.throttlePct = clamp(pct, 15, 100);
+    this.torquePct = Math.round(this.throttlePct);
+    this.iasKts = clamp(120 + this.torquePct * 2, 150, 320);
     this.registerHaalInput();
     this.maybeRecoverWindShift();
     this.emit();
@@ -1184,9 +1187,9 @@ export class SimEngine {
 
   public adjustThrottle(deltaKts: number): void {
     if (this.phase !== 'flying') return;
-    this.iasKts = clamp(this.iasKts + deltaKts, 180, 290);
-    this.throttlePct = clamp(((this.iasKts - 170) / 110) * 100, 0, 100);
-    this.torquePct = Math.round(clamp(this.throttlePct * 0.96, 15, 100));
+    this.iasKts = clamp(this.iasKts + deltaKts, 150, 320);
+    this.throttlePct = clamp((this.iasKts - 120) / 2, 15, 100);
+    this.torquePct = Math.round(this.throttlePct);
     this.registerHaalInput();
     this.maybeRecoverWindShift();
     this.emit();

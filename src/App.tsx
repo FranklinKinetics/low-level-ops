@@ -364,10 +364,10 @@ export default function App() {
 
       if (key === 'q') {
         e.preventDefault();
-        engine.adjustThrottle(-1.1);
+        engine.adjustThrottle(-2);
       } else if (key === 'e') {
         e.preventDefault();
-        engine.adjustThrottle(1.1);
+        engine.adjustThrottle(2);
       } else if (key === 'f') {
         toggleZone('flight');
       } else if (key === 'c') {

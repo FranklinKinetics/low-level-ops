@@ -128,6 +128,7 @@ export interface VisualDenial {
   startTime: number; // leg-relative sim sec
   endTime: number; // leg-relative sim sec
   resolvedByFallback: boolean;
+  sunHeadingDeg?: number;
 }
 
 export interface TerrainFeature {

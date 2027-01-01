@@ -83,11 +83,10 @@ const SUN_AZ_DEG = 215; // warm late-afternoon Saskatchewan sun
 const SUN_EL_DEG = 34;
 
 function formatChronometer(snap: SimSnapshot): { clockText: string; clockPreIp: boolean } {
-  if (!snap.ipCrossed && snap.preIpRemainingSec > 0.05) {
-    const secs = Math.max(1, Math.ceil(snap.preIpRemainingSec));
-    return { clockText: `T-${String(secs).padStart(2, '0')}`, clockPreIp: true };
+  if (!snap.clockRunning) {
+    return { clockText: '00:00', clockPreIp: true };
   }
-  const sec = Math.max(0, Math.floor(snap.legSimTime));
+  const sec = Math.max(0, Math.floor(snap.clockElapsedSec));
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return { clockText: `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`, clockPreIp: false };

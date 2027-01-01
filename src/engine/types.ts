@@ -326,6 +326,8 @@ export interface SimSnapshot {
   ipCrossed: boolean;
   preIpRemainingSec: number;
   mapStudyRemainingSec: number;
+  clockRunning: boolean;
+  clockElapsedSec: number;
 
   // Aircraft state
   lat: number;

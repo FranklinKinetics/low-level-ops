@@ -1,4 +1,5 @@
 import { Radio, Zap } from 'lucide-react';
+import { angleDiffDeg } from '../engine/ScoringEngine';
 import type { RadioAction, SimSnapshot } from '../engine/types';
 
 interface WorkflowStripProps {
@@ -36,6 +37,13 @@ export function WorkflowStrip({
     } else {
       cueText = 'HACK NOW · CLICK CLOCK';
     }
+    accent = 'border-[#F59E0B] bg-[#2D2108]/92 text-[#FDE68A]';
+  } else if (
+    snapshot.legNumber === 2 &&
+    g.fiveT.status !== 'done' &&
+    Math.abs(angleDiffDeg(snapshot.headingDeg, snapshot.plannedTrackDeg)) > 15
+  ) {
+    cueText = `TP1 · TURN TO ${String(snapshot.plannedTrackDeg).padStart(3, '0')}°`;
     accent = 'border-[#F59E0B] bg-[#2D2108]/92 text-[#FDE68A]';
   } else if (g.fiveT.status !== 'done') {
     const stabilized =

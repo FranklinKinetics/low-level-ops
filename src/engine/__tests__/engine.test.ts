@@ -182,7 +182,12 @@ describe('SimEngine gaze focus, stick physics & penalties', () => {
     expect(snap.legNumber).toBe(2);
     expect(snap.leg1PrepMissedPenalty).toBe(false);
     expect(snap.kneeboardLockedRemainingSec).toBe(0);
-    expect(Math.abs(angleDiffDeg(snap.headingDeg, route.legs[1].plannedTrackDeg))).toBeLessThan(8);
+    // Aircraft must NOT auto-turn to Leg 2 heading at TP1 — pilot turns manually
+    expect(Math.abs(angleDiffDeg(snap.headingDeg, route.legs[0].plannedTrackDeg))).toBeLessThan(12);
+    // Cumulative chronometer keeps counting up without resetting on Leg 2
+    expect(snap.clockRunning).toBe(true);
+    expect(snap.clockElapsedSec).toBeGreaterThan(150);
+    expect(snap.gates.hack.status).toBe('done');
   });
 
   it('starts 10s prior to IP, crosses IP at ~10s, burns 10 lb/min fuel, and auto-completes Full Ops Check at 4/4 gauges', () => {
@@ -561,5 +566,55 @@ describe('Easy/Hard target mode & silent cockpit-driven workflow', () => {
     const sAfterMap = engine.getSnapshot();
     expect(sAfterMap.gates.tpBrief.status).toBe('done');
     expect(sAfterMap.gates.nextLegPrep.status).toBe('done');
+  });
+
+  it('keeps chronometer stopped until Hack, counts cumulatively across legs, and requires manual turn at TP1', () => {
+    const engine = new SimEngine();
+    const route = getRouteById('buffalo-pound');
+    engine.startSortie({ difficulty: 'crawl', route, seed: 12 });
+    engine.stopLoop();
+
+    // Fly 20s past the IP without clicking Hack -> clock must remain stopped at 00:00
+    stepSeconds(engine, 30);
+    const sNoHack = engine.getSnapshot();
+    expect(sNoHack.legSimTime).toBeCloseTo(20, 1);
+    expect(sNoHack.clockRunning).toBe(false);
+    expect(sNoHack.clockElapsedSec).toBe(0);
+
+    // Click Hack -> clock starts from 0 and increments continuously
+    engine.triggerHack();
+    stepSeconds(engine, 10);
+    const sHacked = engine.getSnapshot();
+    expect(sHacked.clockRunning).toBe(true);
+    expect(sHacked.clockElapsedSec).toBeCloseTo(10, 1);
+
+    // Fly through Leg 1 into Leg 2 -> clock keeps counting cumulatively without resetting
+    let clockBeforeLeg2 = sHacked.clockElapsedSec;
+    for (let s = 0; s < 170; s++) {
+      const cur = engine.getSnapshot();
+      if (cur.legNumber === 2) break;
+      clockBeforeLeg2 = cur.clockElapsedSec;
+      stepSeconds(engine, 1);
+      engine.adjustThrottle(240 - cur.iasKts);
+    }
+
+    const sLeg2Start = engine.getSnapshot();
+    expect(sLeg2Start.legNumber).toBe(2);
+    expect(sLeg2Start.clockRunning).toBe(true);
+    expect(sLeg2Start.clockElapsedSec).toBeGreaterThanOrEqual(clockBeforeLeg2);
+    expect(sLeg2Start.gates.hack.status).toBe('done');
+    // Still pointing near Leg 1 heading until pilot manually turns
+    expect(Math.abs(angleDiffDeg(sLeg2Start.headingDeg, route.legs[0].plannedTrackDeg))).toBeLessThan(15);
+
+    // Manual right turn via stick rotates aircraft toward Leg 2 heading (048 -> 156)
+    const startHdg = sLeg2Start.headingDeg;
+    engine.setStickInput(1, 0);
+    stepSeconds(engine, 5);
+    const sTurned = engine.getSnapshot();
+    expect(sTurned.clockElapsedSec).toBeGreaterThan(sLeg2Start.clockElapsedSec + 4.5);
+    expect(Math.abs(angleDiffDeg(sTurned.headingDeg, startHdg))).toBeGreaterThan(35);
+    expect(Math.abs(angleDiffDeg(sTurned.headingDeg, route.legs[1].plannedTrackDeg))).toBeLessThan(
+      Math.abs(angleDiffDeg(startHdg, route.legs[1].plannedTrackDeg)),
+    );
   });
 });

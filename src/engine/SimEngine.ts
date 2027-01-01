@@ -128,6 +128,8 @@ export class SimEngine {
   private lastTelemetryAt = -1;
   private fuelExactLb = 750;
   private ipCrossed = false;
+  private clockRunning = false;
+  private clockElapsedSec = 0;
   private mapStudyRemainingSec = 0;
   private mapOpenInTpWindowSec = 0;
   private mapOpenInNextLegWindowSec = 0;
@@ -378,6 +380,8 @@ export class SimEngine {
     this.accumulatorSec = 0;
     this.lastWallMs = Date.now();
     this.ipCrossed = false;
+    this.clockRunning = false;
+    this.clockElapsedSec = 0;
 
     const leg1 = this.route.legs[0];
     const preIpNm = (240 / 3600) * PRE_IP_SEC;
@@ -504,6 +508,9 @@ export class SimEngine {
 
     this.totalSimTime += dt;
     this.legSimTime += dt;
+    if (this.clockRunning) {
+      this.clockElapsedSec += dt;
+    }
     this.haalScanAgeSec += dt;
     if (this.haalScanAgeSec > this.longestHaalGapSec) {
       this.longestHaalGapSec = this.haalScanAgeSec;
@@ -826,8 +833,13 @@ export class SimEngine {
     // Auto-highlight active ideal gate windows
     this.updateActiveGateStatuses();
 
-    // Check leg transition (Turn Point reached at 12.0 NM or safety timeout)
-    if (this.legDistanceNm >= LEG_DISTANCE_TARGET_NM || this.legSimTime >= LEG_TIMEOUT_SEC) {
+    // Check leg transition (Turn Point reached at 12.0 NM, lead turn onto Leg 2 near TP1, or safety timeout)
+    const leadTurnToLeg2 =
+      this.legNumber === 1 &&
+      this.legDistanceNm >= LEG_DISTANCE_TARGET_NM - 0.65 &&
+      Math.abs(angleDiffDeg(this.headingDeg, this.route.legs[1].plannedTrackDeg)) <= 35;
+    const legTimeoutSec = this.legNumber === 2 ? 210 : LEG_TIMEOUT_SEC;
+    if (this.legDistanceNm >= LEG_DISTANCE_TARGET_NM || leadTurnToLeg2 || this.legSimTime >= legTimeoutSec) {
       this.finalizeCurrentLeg(true);
       if (this.legNumber === 1) {
         this.transitionToLeg2();
@@ -1017,17 +1029,19 @@ export class SimEngine {
 
     this.legNumber = 2;
     this.legSimTime = 0;
-    this.legDistanceNm = 0;
     this.ipCrossed = true;
-    this.lat = leg2.startPoint.lat;
-    this.lng = leg2.startPoint.lng;
-    this.crossTrackNm = 0;
-    this.stickX = 0;
-    this.stickY = 0;
-    this.bankDeg = 0;
-    this.pitchDeg = 0;
+    // Do NOT overwrite lat, lng, headingDeg, bankDeg, pitchDeg, stickX, stickY:
+    // Pilot must manually bank and turn onto Leg 2!
+    const proj2 = projectOnLeg(
+      { lat: this.lat, lng: this.lng },
+      leg2.startPoint,
+      leg2.endPoint,
+      leg2.plannedTrackDeg,
+    );
+    this.legDistanceNm = proj2.alongTrackNm;
+    this.crossTrackNm = proj2.crossTrackNm;
     this.focusZone = 'outside';
-    this.mslAltitudeFt = leg2Terr + clamp(this.altitudeFt, 250, 850);
+    this.mslAltitudeFt = clamp(this.mslAltitudeFt, leg2Terr + 180, leg2Terr + 1050);
     this.altitudeFt = clamp(this.mslAltitudeFt - leg2Terr, 180, 1050);
     this.revisedEtaSec = null;
     this.windHeadwindKts = 0;
@@ -1049,6 +1063,17 @@ export class SimEngine {
 
     this.gates = createInitialGates();
     this.fiveT = createFiveT();
+    if (this.clockRunning) {
+      // Chronometer keeps counting up cumulatively across legs — no re-hack needed
+      this.gates.hack = {
+        ...this.gates.hack,
+        status: 'done',
+        completedAt: 0,
+        onTime: true,
+      };
+      this.gates.haa.status = 'active';
+      this.fiveT.time = true;
+    }
     this.tpBrief = createTpBrief();
     this.nextLegPrep = createNextLegPrep();
     // Preserve fuel burn, reset check flags for Leg 2 Ops Check
@@ -1063,27 +1088,29 @@ export class SimEngine {
     if (leg1MissedPrep) {
       this.leg1PrepMissedPenalty = true;
       this.kneeboardLockedUntil = this.totalSimTime + 15.0;
-      this.headingDeg = normalizeDeg(leg2.plannedTrackDeg + 22);
       this.drawerTab = null;
       this.logEvent(
         'penalty',
         'MISSED_NEXT_LEG_PREP',
-        `Leg 1 Next Leg Prep skipped — Leg 2 opened +22° off track with Kneeboard locked for 15s.`,
+        `Leg 1 Next Leg Prep skipped — VFR Map locked for 15s entering Leg 2.`,
         'critical',
       );
-      this.pushBanner('NEXT LEG PREP MISSED — KNEEBOARD LOCKED 15s / HDG ERROR +22°', 'critical', 8);
+      this.pushBanner('NEXT LEG PREP MISSED — VFR MAP LOCKED 15s! TURN TO LEG 2', 'critical', 8);
       this.callbacks.onAlertTone?.('critical');
     } else {
       this.leg1PrepMissedPenalty = false;
       this.kneeboardLockedUntil = 0;
-      this.headingDeg = normalizeDeg(leg2.plannedTrackDeg + 2);
       this.logEvent(
         'leg',
         'LEG2_CLEAN',
-        `Smooth TP1 rollout onto ${String(leg2.plannedTrackDeg).padStart(3, '0')}° — Leg 2 Kneeboard ready.`,
+        `TP1 reached — turn manually onto Leg 2 track ${String(leg2.plannedTrackDeg).padStart(3, '0')}°.`,
         'good',
       );
-      this.pushBanner(`LEG 2: ${leg2.name} — [1] HACK stopwatch`, 'good', 7);
+      this.pushBanner(
+        `TP1 REACHED — TURN TO LEG 2 TRK ${String(leg2.plannedTrackDeg).padStart(3, '0')}°`,
+        'good',
+        7,
+      );
       this.callbacks.onAlertTone?.('gate');
     }
   }
@@ -1287,6 +1314,10 @@ export class SimEngine {
     if (this.legSimTime < 0 && this.legSimTime >= -4.0) {
       this.legSimTime = 0;
       this.ipCrossed = true;
+    }
+    if (!this.clockRunning) {
+      this.clockRunning = true;
+      this.clockElapsedSec = 0;
     }
     this.completeGate('hack', 'done', onTime);
     this.fiveT.time = true;
@@ -1821,6 +1852,8 @@ export class SimEngine {
       ipCrossed: this.ipCrossed,
       preIpRemainingSec: this.legNumber === 1 && !this.ipCrossed ? Math.max(0, -this.legSimTime) : 0,
       mapStudyRemainingSec: this.mapStudyRemainingSec,
+      clockRunning: this.clockRunning,
+      clockElapsedSec: this.clockElapsedSec,
 
       lat: this.lat,
       lng: this.lng,

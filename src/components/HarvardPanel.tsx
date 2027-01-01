@@ -627,12 +627,12 @@ export function HarvardPanel({
                   <div
                     id="readout-timer"
                     className={`font-mono text-[10px] sm:text-sm font-bold tabular-nums leading-none ${
-                      snapshot.legSimTime < 0 ? 'text-[#fbbf24]' : 'text-[#a7f3d0]'
+                      !snapshot.clockRunning ? 'text-[#fbbf24]' : 'text-[#a7f3d0]'
                     }`}
                   >
-                    {snapshot.legSimTime < 0
-                      ? `T-${String(Math.ceil(-snapshot.legSimTime)).padStart(2, '0')}`
-                      : formatSimTime(snapshot.legSimTime)}
+                    {!snapshot.clockRunning
+                      ? '00:00'
+                      : formatSimTime(snapshot.clockElapsedSec)}
                   </div>
                 </div>
                 <button

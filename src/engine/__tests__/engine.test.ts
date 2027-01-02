@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parseVoiceCommand } from '../../audio/VoicePTT';
 import { computeSunGlareIntensity } from '../../components/Windscreen3D';
 import { bearingAndDistanceNm, destinationPoint, formatSmmTime, projectOnLeg } from '../geo';
+import { buildRouteMapFeatures } from '../mapFeatures';
 import { buildCameraBasis, latLngToNormMercator, projectWorldPoint } from '../PrairieRenderer3D';
-import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt, getRouteById } from '../routes';
+import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt, getRouteById, ROUTE_TEMPLATES } from '../routes';
 import { angleDiffDeg } from '../ScoringEngine';
 import { SimEngine } from '../SimEngine';
 
@@ -669,3 +670,76 @@ describe('Single-heading sun glare & 1% TRQ = 2 kts IAS', () => {
     expect(computeSunGlareIntensity((sunHdg + 180) % 360, sunHdg)).toBe(0);
   });
 });
+
+describe('Canadian VNC map features & debrief track comparison stats', () => {
+  it('generates valid shared VNC roads, railroads, rivers, lakes, towns, and landmarks for every route', () => {
+    for (const route of ROUTE_TEMPLATES) {
+      const f = buildRouteMapFeatures(route);
+      expect(f.roads.length).toBeGreaterThan(0);
+      expect(f.railroads.length).toBeGreaterThan(0);
+      expect(f.rivers.length).toBeGreaterThan(0);
+      expect(f.lakes.length).toBeGreaterThan(0);
+      expect(f.towns.length).toBeGreaterThan(0);
+      expect(f.landmarks.length).toBeGreaterThan(0);
+
+      for (const r of f.roads) {
+        expect(r.points.length).toBeGreaterThanOrEqual(2);
+        for (const p of r.points) {
+          expect(Number.isFinite(p.lat) && Number.isFinite(p.lng)).toBe(true);
+        }
+      }
+      for (const rr of f.railroads) {
+        expect(rr.points.length).toBeGreaterThanOrEqual(2);
+        for (const p of rr.points) {
+          expect(Number.isFinite(p.lat) && Number.isFinite(p.lng)).toBe(true);
+        }
+      }
+      for (const rv of f.rivers) {
+        expect(rv.points.length).toBeGreaterThanOrEqual(2);
+        for (const p of rv.points) {
+          expect(Number.isFinite(p.lat) && Number.isFinite(p.lng)).toBe(true);
+        }
+      }
+      for (const lk of f.lakes) {
+        expect(Number.isFinite(lk.center.lat) && Number.isFinite(lk.center.lng)).toBe(true);
+        expect(lk.polygon.length).toBeGreaterThanOrEqual(3);
+      }
+      for (const tw of f.towns) {
+        expect(Number.isFinite(tw.center.lat) && Number.isFinite(tw.center.lng)).toBe(true);
+        expect(tw.polygon.length).toBeGreaterThanOrEqual(3);
+      }
+      for (const lm of f.landmarks) {
+        expect(Number.isFinite(lm.point.lat) && Number.isFinite(lm.point.lng)).toBe(true);
+      }
+    }
+  });
+
+  it('records geodetic telemetry and computes debrief track comparison stats when deviating off track', () => {
+    const engine = new SimEngine();
+    const route = getRouteById('buffalo-pound');
+    engine.startSortie({ difficulty: 'crawl', route, seed: 42 });
+    engine.stopLoop();
+
+    engine.setStickInput(0.7, 0);
+    stepSeconds(engine, 5);
+    engine.abortToDebrief();
+
+    const debrief = engine.getSnapshot().debrief;
+    expect(debrief).not.toBeNull();
+    expect(debrief!.route.id).toBe(route.id);
+
+    const samples = debrief!.telemetry;
+    expect(samples.length).toBeGreaterThan(0);
+    for (const s of samples) {
+      expect(Number.isFinite(s.lat)).toBe(true);
+      expect(Number.isFinite(s.lng)).toBe(true);
+      expect(Number.isFinite(s.crossTrackNm)).toBe(true);
+    }
+
+    expect(debrief!.trackStats.maxCrossTrackNm).toBeGreaterThan(0.05);
+    expect(debrief!.trackStats.avgCrossTrackNm).toBeGreaterThan(0);
+    expect(debrief!.trackStats.onCorridorPct).toBeGreaterThanOrEqual(0);
+    expect(debrief!.trackStats.onCorridorPct).toBeLessThanOrEqual(100);
+  });
+});
+

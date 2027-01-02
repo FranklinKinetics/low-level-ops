@@ -730,6 +730,9 @@ export class SimEngine {
         totalTime: Number(this.totalSimTime.toFixed(1)),
         leg: this.legNumber,
         legTime: Number(this.legSimTime.toFixed(1)),
+        lat: this.lat,
+        lng: this.lng,
+        crossTrackNm: Number(this.crossTrackNm.toFixed(2)),
         altitudeFt: Math.round(this.altitudeFt),
         mslAltitudeFt: Math.round(this.mslAltitudeFt),
         terrainElevationFt: Math.round(terrFt),
@@ -967,6 +970,39 @@ export class SimEngine {
   }
 
   private finalizeCurrentLeg(reachedTurnPoint: boolean): void {
+    // Capture final position sample so debrief track map always ends at actual exit/abort point
+    const lastSample = this.telemetry[this.telemetry.length - 1];
+    if (!lastSample || Math.abs(lastSample.totalTime - this.totalSimTime) > 0.05) {
+      const leg = this.getCurrentLeg();
+      const plannedTrack = leg.plannedTrackDeg;
+      const trk = this.getGroundTrackDeg();
+      const gsKts = this.getGroundSpeedKts();
+      const terrFt = getTerrainElevationAt(leg, Math.max(0, this.legDistanceNm));
+      this.telemetry.push({
+        totalTime: Number(this.totalSimTime.toFixed(1)),
+        leg: this.legNumber,
+        legTime: Number(this.legSimTime.toFixed(1)),
+        lat: this.lat,
+        lng: this.lng,
+        crossTrackNm: Number(this.crossTrackNm.toFixed(2)),
+        altitudeFt: Math.round(this.altitudeFt),
+        mslAltitudeFt: Math.round(this.mslAltitudeFt),
+        terrainElevationFt: Math.round(terrFt),
+        headingDeg: Math.round(this.headingDeg),
+        groundTrackDeg: Math.round(trk),
+        plannedTrackDeg: plannedTrack,
+        iasKts: Math.round(this.iasKts),
+        groundSpeedKts: Math.round(gsKts),
+        haalScanAgeSec: Number(this.haalScanAgeSec.toFixed(1)),
+        drawerOpen: this.drawerTab !== null,
+        headsDownDurationSec: Number(this.headsDownDurationSec.toFixed(1)),
+        inAltitudeExcursion: this.altitudeFt < 425 || this.altitudeFt > 600,
+        inCriticalAltitude: this.altitudeFt < 350,
+        inSpeedExcursion: gsKts < 230 || gsKts > 250,
+        inHeadingExcursion: Math.abs(angleDiffDeg(trk, plannedTrack)) > 10,
+      });
+    }
+
     // Close any open heads-down stare message
     if (this.drawerTab !== null && this.tunnelingLoggedThisStare) {
       this.logEvent(
@@ -1126,6 +1162,7 @@ export class SimEngine {
     this.stopLoop();
 
     this.debrief = generateDebriefReport({
+      route: this.route,
       routeName: this.route.name,
       difficulty: this.difficulty,
       altitudeMode: this.altitudeMode,
@@ -1284,6 +1321,9 @@ export class SimEngine {
     }
 
     if (prev !== 'outside' && zone === 'outside') {
+      if (this.alertBanner?.text.startsWith('QUICK MAP STUDY')) {
+        this.alertBanner = null;
+      }
       if (this.tunnelingLoggedThisStare) {
         this.logEvent(
           'system',

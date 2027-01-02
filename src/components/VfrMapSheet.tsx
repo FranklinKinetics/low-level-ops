@@ -1,7 +1,12 @@
 import * as maplibregl from 'maplibre-gl';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Compass, Eye, Layers, Lock } from 'lucide-react';
-import { buildLegTickPoints, formatSmmTime } from '../engine/geo';
+import { buildLegTickPoints, destinationPoint, formatSmmTime } from '../engine/geo';
+import {
+  buildRouteMapFeatures,
+  CYMJ_AIRSPACE,
+  MAG_VAR_LABEL,
+} from '../engine/mapFeatures';
 import { buildLegDogBox, buildLegSpotHeights, buildLegTowers, computeRouteMsaFt } from '../engine/routes';
 import type { FiveTSubItems, NextLegSubItems, SimSnapshot } from '../engine/types';
 
@@ -42,7 +47,8 @@ export function VfrMapSheet({
     revisedEtaSec: snapshot.revisedEtaSec,
   });
   const syncOverlayRef = useRef<(() => void) | null>(null);
-  const [layerMode, setLayerMode] = useState<'topo' | 'sat'>('topo');
+  const [layerMode, setLayerMode] = useState<'vnc' | 'sat'>('vnc');
+  const layerModeRef = useRef<'vnc' | 'sat'>('vnc');
   const [orientation, setOrientation] = useState<'track-up' | 'north-up'>('track-up');
   const [mobileTab, setMobileTab] = useState<'map' | 'card'>('map');
   const [cardSection, setCardSection] = useState<'fiveT' | 'tp' | 'next'>('fiveT');
@@ -66,8 +72,9 @@ export function VfrMapSheet({
       legNumber: snapshot.legNumber,
       revisedEtaSec: snapshot.revisedEtaSec,
     };
+    layerModeRef.current = layerMode;
     syncOverlayRef.current?.();
-  }, [snapshot.legNumber, snapshot.revisedEtaSec]);
+  }, [snapshot.legNumber, snapshot.revisedEtaSec, layerMode]);
 
   useEffect(() => {
     if (!visible || locked || !mapElRef.current) return;
@@ -81,6 +88,10 @@ export function VfrMapSheet({
       const ticksL2 = buildLegTickPoints(leg2.startPoint, leg2.plannedTrackDeg, leg2.durationSec, leg2.distanceNm);
       const spotHeights = [...buildLegSpotHeights(leg1), ...buildLegSpotHeights(leg2)];
       const towers = [...buildLegTowers(leg1), ...buildLegTowers(leg2)];
+      const features = buildRouteMapFeatures(snapshot.route);
+      const maxTerrFt = Math.max(leg1.terrainElevation.maxFt, leg2.terrainElevation.maxFt);
+      const maxTowerFt = Math.max(...towers.map((tw) => tw.mslTopFt));
+      const mefHundreds = Math.ceil((Math.max(maxTerrFt + 300, maxTowerFt) + 100) / 100);
       const dogBoxes = [
         { leg: leg1, box: dogBoxL1 },
         { leg: leg2, box: dogBoxL2 },
@@ -117,12 +128,13 @@ export function VfrMapSheet({
             },
           },
           layers: [
-            { id: 'bg', type: 'background', paint: { 'background-color': '#dfd8c8' } },
+            { id: 'bg', type: 'background', paint: { 'background-color': '#eef1df' } },
             {
               id: 'topo-layer',
               type: 'raster',
               source: 'topo',
-              layout: { visibility: layerMode === 'topo' ? 'visible' : 'none' },
+              paint: { 'raster-opacity': 0.24 },
+              layout: { visibility: layerMode === 'vnc' ? 'visible' : 'none' },
             },
             {
               id: 'sat-layer',
@@ -185,6 +197,272 @@ export function VfrMapSheet({
           if (dash) attrs['stroke-dasharray'] = dash;
           makeEl('line', attrs);
         };
+
+        // ── Canadian VNC Basemap Layers (drawn underneath SMM route track & dog boxes) ──
+        const isVnc = layerModeRef.current === 'vnc';
+        const svgW = svg.clientWidth || 340;
+        const svgH = svg.clientHeight || 380;
+
+        const ptsToStr = (geoPts: Array<{ lat: number; lng: number }>) =>
+          geoPts
+            .map((gp) => {
+              const sp = p(gp);
+              return `${sp.x.toFixed(1)},${sp.y.toFixed(1)}`;
+            })
+            .join(' ');
+
+        // 5' Lat/Lng Graticule
+        const stepDeg = 5 / 60;
+        const allPts = [leg1.startPoint, leg1.endPoint, leg2.endPoint];
+        const minLat = Math.floor((Math.min(...allPts.map((g) => g.lat)) - 0.25) / stepDeg) * stepDeg;
+        const maxLat = Math.ceil((Math.max(...allPts.map((g) => g.lat)) + 0.25) / stepDeg) * stepDeg;
+        const minLng = Math.floor((Math.min(...allPts.map((g) => g.lng)) - 0.35) / stepDeg) * stepDeg;
+        const maxLng = Math.ceil((Math.max(...allPts.map((g) => g.lng)) + 0.35) / stepDeg) * stepDeg;
+        const gratStroke = isVnc ? 'rgba(100,116,139,0.34)' : 'rgba(255,255,255,0.22)';
+        for (let lat = minLat; lat <= maxLat + 1e-6; lat += stepDeg) {
+          const a = p({ lat, lng: minLng });
+          const b = p({ lat, lng: maxLng });
+          addLine(a.x, a.y, b.x, b.y, gratStroke, 0.7);
+        }
+        for (let lng = minLng; lng <= maxLng + 1e-6; lng += stepDeg) {
+          const a = p({ lat: minLat, lng });
+          const b = p({ lat: maxLat, lng });
+          addLine(a.x, a.y, b.x, b.y, gratStroke, 0.7);
+        }
+
+        // VNC Lakes (cyan fill, blue shoreline, italic blue label)
+        for (const lk of features.lakes) {
+          makeEl('polygon', {
+            points: ptsToStr(lk.polygon),
+            fill: isVnc ? '#bae6fd' : 'rgba(56,189,248,0.25)',
+            stroke: '#0284c7',
+            'stroke-width': 1.2,
+            'stroke-linejoin': 'round',
+          });
+          const lc = p(lk.center);
+          const lt = makeEl('text', {
+            x: lc.x.toFixed(1),
+            y: lc.y.toFixed(1),
+            'text-anchor': 'middle',
+            'font-family': 'sans-serif',
+            'font-style': 'italic',
+            'font-size': '7.6',
+            'font-weight': '700',
+            fill: '#0369a1',
+            stroke: isVnc ? 'rgba(238,241,223,0.9)' : 'rgba(11,14,17,0.8)',
+            'stroke-width': '2.4',
+            'paint-order': 'stroke',
+          });
+          lt.textContent = lk.label;
+        }
+
+        // VNC Rivers (hydrographic blue)
+        for (const rv of features.rivers) {
+          const d = rv.points
+            .map((gp, i) => {
+              const sp = p(gp);
+              return `${i === 0 ? 'M' : 'L'} ${sp.x.toFixed(1)} ${sp.y.toFixed(1)}`;
+            })
+            .join(' ');
+          makeEl('path', {
+            d,
+            fill: 'none',
+            stroke: '#0284c7',
+            'stroke-width': rv.widthM > 70 ? 4.2 : 2.9,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            opacity: isVnc ? 0.92 : 0.72,
+          });
+          makeEl('path', {
+            d,
+            fill: 'none',
+            stroke: '#7dd3fc',
+            'stroke-width': rv.widthM > 70 ? 2.1 : 1.4,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            opacity: isVnc ? 0.92 : 0.65,
+          });
+        }
+
+        // Iconic Canadian VNC Yellow Built-Up Towns & Villages
+        for (const tw of features.towns) {
+          makeEl('polygon', {
+            points: ptsToStr(tw.polygon),
+            fill: isVnc ? '#fde047' : 'rgba(253,224,71,0.34)',
+            stroke: '#a16207',
+            'stroke-width': 1.1,
+            'stroke-linejoin': 'round',
+          });
+          const tc = p(tw.center);
+          const tt = makeEl('text', {
+            x: tc.x.toFixed(1),
+            y: (tc.y + 2.5).toFixed(1),
+            'text-anchor': 'middle',
+            'font-family': '"JetBrains Mono", monospace',
+            'font-size': tw.size === 'town' ? '7.8' : '6.8',
+            'font-weight': '800',
+            fill: '#422006',
+            stroke: isVnc ? 'rgba(253,224,71,0.92)' : 'rgba(11,14,17,0.75)',
+            'stroke-width': '2.2',
+            'paint-order': 'stroke',
+          });
+          tt.textContent = tw.name;
+        }
+
+        // VNC Highways & Secondary Roads
+        for (const rd of features.roads) {
+          const d = rd.points
+            .map((gp, i) => {
+              const sp = p(gp);
+              return `${i === 0 ? 'M' : 'L'} ${sp.x.toFixed(1)} ${sp.y.toFixed(1)}`;
+            })
+            .join(' ');
+          if (rd.kind === 'divided') {
+            makeEl('path', {
+              d,
+              fill: 'none',
+              stroke: '#991b1b',
+              'stroke-width': 4.4,
+              'stroke-linecap': 'round',
+            });
+            makeEl('path', {
+              d,
+              fill: 'none',
+              stroke: '#fef2f2',
+              'stroke-width': 1.1,
+              'stroke-linecap': 'round',
+            });
+          } else if (rd.kind === 'highway') {
+            makeEl('path', {
+              d,
+              fill: 'none',
+              stroke: '#b91c1c',
+              'stroke-width': 2.2,
+              'stroke-linecap': 'round',
+              opacity: isVnc ? 0.95 : 0.8,
+            });
+          } else {
+            makeEl('path', {
+              d,
+              fill: 'none',
+              stroke: isVnc ? '#78716c' : 'rgba(226,232,240,0.55)',
+              'stroke-width': 1.0,
+              'stroke-linecap': 'round',
+            });
+          }
+          if (rd.label && rd.points.length >= 2) {
+            const mp = p(rd.points[Math.floor(rd.points.length * 0.25)]);
+            if (mp.x > 8 && mp.x < svgW - 24 && mp.y > 16 && mp.y < svgH - 16) {
+              const rt = makeEl('text', {
+                x: mp.x.toFixed(1),
+                y: (mp.y - 4).toFixed(1),
+                'font-family': '"JetBrains Mono", monospace',
+                'font-size': '6.8',
+                'font-weight': '800',
+                fill: '#991b1b',
+                stroke: isVnc ? 'rgba(238,241,223,0.92)' : 'rgba(11,14,17,0.85)',
+                'stroke-width': '2.4',
+                'paint-order': 'stroke',
+              });
+              rt.textContent = rd.label;
+            }
+          }
+        }
+
+        // VNC Railroads (black line with perpendicular cross-tie hash marks)
+        for (const rr of features.railroads) {
+          const sPts = rr.points.map((gp) => p(gp));
+          const d = sPts
+            .map((sp, i) => `${i === 0 ? 'M' : 'L'} ${sp.x.toFixed(1)} ${sp.y.toFixed(1)}`)
+            .join(' ');
+          makeEl('path', {
+            d,
+            fill: 'none',
+            stroke: isVnc ? '#1f2937' : '#e2e8f0',
+            'stroke-width': 1.15,
+            'stroke-linecap': 'round',
+          });
+          // Cross-ties every ~12px along projected segments
+          let acc = 0;
+          for (let i = 1; i < sPts.length; i++) {
+            const a = sPts[i - 1];
+            const b = sPts[i];
+            const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+            if (segLen < 0.5) continue;
+            const nx = -(b.y - a.y) / segLen;
+            const ny = (b.x - a.x) / segLen;
+            let dist = 12 - acc;
+            while (dist <= segLen) {
+              const frac = dist / segLen;
+              const tx = a.x + (b.x - a.x) * frac;
+              const ty = a.y + (b.y - a.y) * frac;
+              addLine(tx - nx * 2.6, ty - ny * 2.6, tx + nx * 2.6, ty + ny * 2.6, isVnc ? '#1f2937' : '#e2e8f0', 0.9);
+              dist += 12;
+            }
+            acc = (acc + segLen) % 12;
+          }
+        }
+
+        // CYMJ Class D Control Zone (5 NM dashed blue ring)
+        const czRing: Array<{ lat: number; lng: number }> = [];
+        for (let a = 0; a < 360; a += 10) {
+          czRing.push(destinationPoint(CYMJ_AIRSPACE.center, a, CYMJ_AIRSPACE.radiusNm));
+        }
+        makeEl('polygon', {
+          points: ptsToStr(czRing),
+          fill: 'rgba(29,78,216,0.06)',
+          stroke: '#1d4ed8',
+          'stroke-width': 1.6,
+          'stroke-dasharray': '7 4',
+        });
+        const czC = p(CYMJ_AIRSPACE.center);
+        addLine(czC.x - 4, czC.y - 4, czC.x + 4, czC.y + 4, '#1d4ed8', 1.8);
+        addLine(czC.x - 4, czC.y + 4, czC.x + 4, czC.y - 4, '#1d4ed8', 1.8);
+        const czLbl = makeEl('text', {
+          x: czC.x.toFixed(1),
+          y: (czC.y - 10).toFixed(1),
+          'text-anchor': 'middle',
+          'font-family': '"JetBrains Mono", monospace',
+          'font-size': '6.8',
+          'font-weight': '800',
+          fill: '#1e3a8a',
+          stroke: isVnc ? 'rgba(238,241,223,0.9)' : 'rgba(11,14,17,0.8)',
+          'stroke-width': '2.4',
+          'paint-order': 'stroke',
+        });
+        czLbl.textContent = CYMJ_AIRSPACE.label;
+
+        // Isogonic Magnetic Variation Line (dashed magenta)
+        const isoA = p({ lat: minLat, lng: (minLng + maxLng) * 0.5 - 0.04 });
+        const isoB = p({ lat: maxLat, lng: (minLng + maxLng) * 0.5 + 0.08 });
+        addLine(isoA.x, isoA.y, isoB.x, isoB.y, 'rgba(162,28,175,0.45)', 1.2, '9 5');
+        const isoLbl = makeEl('text', {
+          x: ((isoA.x + isoB.x) * 0.5 + 10).toFixed(1),
+          y: ((isoA.y + isoB.y) * 0.5).toFixed(1),
+          'font-family': '"JetBrains Mono", monospace',
+          'font-size': '6.8',
+          'font-weight': '800',
+          fill: '#86198f',
+          stroke: isVnc ? 'rgba(238,241,223,0.9)' : 'rgba(11,14,17,0.8)',
+          'stroke-width': '2.2',
+          'paint-order': 'stroke',
+        });
+        isoLbl.textContent = MAG_VAR_LABEL;
+
+        // Translucent Blue Canadian VNC Maximum Elevation Figure (e.g., 2⁸)
+        const mefMaj = String(Math.floor(mefHundreds / 10));
+        const mefMin = String(mefHundreds % 10);
+        const mefGroup = makeEl('text', {
+          x: (svgW - 44).toFixed(1),
+          y: '58',
+          'font-family': 'sans-serif',
+          'font-weight': '800',
+          fill: isVnc ? 'rgba(29,78,216,0.34)' : 'rgba(147,197,253,0.45)',
+        });
+        const tsMaj = makeEl('tspan', { 'font-size': '26' }, mefGroup);
+        tsMaj.textContent = mefMaj;
+        const tsMin = makeEl('tspan', { 'font-size': '15', dy: '-9' }, mefGroup);
+        tsMin.textContent = mefMin;
 
         // White halo casing + crisp CT-156 SMM dark-ink route tracks
         const l1Active = activeLegNum === 1;
@@ -477,9 +755,6 @@ export function VfrMapSheet({
           addBoxText(32.5, `${box.fuelRemainingLb} lb`, '#dc2626', 8.8);
         }
 
-        const svgW = svg.clientWidth || 340;
-        const svgH = svg.clientHeight || 380;
-
         // Upright Precise MM+SS Turn-Point Time Pills (positioned clear of track & left-side dog boxes)
         const addCalloutPill = (
           x: number,
@@ -582,7 +857,7 @@ export function VfrMapSheet({
         const n2 = rightNormal(l2s, l2e);
 
         // IP 00+00 (always opposite the left-side Leg 1 dog box)
-        placePillPerpRight(l1s, n1, 18, 'IP 00+00', leg1.tadFeature.name.slice(0, 14), '#475569', '#111827');
+        placePillPerpRight(l1s, n1, 18, 'IP 00+00', leg1.tadFeature.name, '#475569', '#111827');
 
         // TP1 03+00 (+ REV MM+SS if revised on Leg 1)
         const tp1Rev = activeLegNum === 1 && revisedEtaSec !== null;
@@ -591,7 +866,7 @@ export function VfrMapSheet({
           n1,
           18,
           `TP1 ${formatSmmTime(leg1.durationSec)}`,
-          tp1Rev ? `REV ${formatSmmTime(revisedEtaSec)}` : leg1.turnPoint.name.slice(0, 16),
+          tp1Rev ? `REV ${formatSmmTime(revisedEtaSec)}` : leg1.turnPoint.name,
           tp1Rev ? '#b45309' : '#475569',
           tp1Rev ? '#d97706' : '#111827',
         );
@@ -605,7 +880,7 @@ export function VfrMapSheet({
           `TP2 ${formatSmmTime(leg1.durationSec + leg2.durationSec)}`,
           tp2Rev
             ? `REV ${formatSmmTime(leg1.durationSec + revisedEtaSec)}`
-            : `L2 ${formatSmmTime(leg2.durationSec)} · ${leg2.turnPoint.name.slice(0, 11)}`,
+            : `L2 ${formatSmmTime(leg2.durationSec)} · ${leg2.turnPoint.name}`,
           tp2Rev ? '#b45309' : '#475569',
           tp2Rev ? '#d97706' : '#111827',
         );
@@ -668,7 +943,7 @@ export function VfrMapSheet({
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
     try {
-      map.setLayoutProperty('topo-layer', 'visibility', layerMode === 'topo' ? 'visible' : 'none');
+      map.setLayoutProperty('topo-layer', 'visibility', layerMode === 'vnc' ? 'visible' : 'none');
       map.setLayoutProperty('sat-layer', 'visibility', layerMode === 'sat' ? 'visible' : 'none');
     } catch {
       // Ignore
@@ -759,11 +1034,11 @@ export function VfrMapSheet({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLayerMode((m) => (m === 'topo' ? 'sat' : 'topo'))}
+                  onClick={() => setLayerMode((m) => (m === 'vnc' ? 'sat' : 'vnc'))}
                   className="avionics-btn px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold text-[#38BDF8] flex items-center gap-1 cursor-pointer"
                 >
                   <Layers className="w-3 h-3 shrink-0" />
-                  {layerMode === 'topo' ? 'SAT' : 'TOPO'}
+                  {layerMode === 'vnc' ? 'SAT' : 'VNC'}
                 </button>
               </>
             )}
@@ -875,8 +1150,10 @@ export function VfrMapSheet({
                 </div>
               </div>
 
-              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/82 text-[#CBD5E1] font-mono text-[8px] sm:text-[8.5px] pointer-events-none z-[3]">
-                NO GPS DOT · • ELEV · <span className="text-[#F87171] font-bold">^</span> TOWER · DOG BOX
+              <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0B0E11]/86 text-[#CBD5E1] font-mono text-[7.5px] sm:text-[8.5px] pointer-events-none z-[3]">
+                CANADIAN VNC · NO GPS DOT · <span className="text-[#FDE047]">■</span> TOWN ·{' '}
+                <span className="text-[#EF4444]">—</span> HWY · ╪ RAIL ·{' '}
+                <span className="text-[#F87171] font-bold">^</span> TOWER
               </div>
             </div>
 

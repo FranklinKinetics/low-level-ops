@@ -257,6 +257,9 @@ export interface TelemetrySample {
   totalTime: number;
   leg: 1 | 2;
   legTime: number;
+  lat: number;
+  lng: number;
+  crossTrackNm: number;
   altitudeFt: number;
   mslAltitudeFt: number;
   terrainElevationFt: number;
@@ -396,6 +399,7 @@ export interface CoachingCallout {
 }
 
 export interface DebriefReport {
+  route: RouteTemplate;
   routeName: string;
   difficulty: DifficultyMode;
   altitudeMode: AltitudeMode;
@@ -404,6 +408,11 @@ export interface DebriefReport {
   completedBothLegs: boolean;
   overallScore: number; // 0-100
   grade: 'CHECKRIDE PASS' | 'PROFICIENT' | 'MARGINAL' | 'UNSATISFACTORY';
+  trackStats: {
+    maxCrossTrackNm: number;
+    avgCrossTrackNm: number;
+    onCorridorPct: number;
+  };
 
   // Priority pillar scores (normalized 0-100 for display)
   aviateScore: number;

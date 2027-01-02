@@ -10,6 +10,7 @@ import {
 import { formatSimTime } from '../engine/ScoringEngine';
 import type { DebriefReport, DifficultyMode } from '../engine/types';
 import { DebriefGantt } from './DebriefGantt';
+import { DebriefTrackMap } from './DebriefTrackMap';
 
 interface DebriefScreenProps {
   report: DebriefReport;
@@ -210,6 +211,9 @@ export function DebriefScreen({
             </div>
           </div>
         </section>
+
+        {/* After-Action Track Comparison Map (Canadian VNC) */}
+        <DebriefTrackMap report={report} />
 
         {/* Leg Timeline Gantt Charts */}
         <section className="space-y-3">

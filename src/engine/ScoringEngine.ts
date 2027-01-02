@@ -6,6 +6,7 @@ import type {
   DifficultyMode,
   DisruptionRecord,
   GateId,
+  RouteTemplate,
   SimEvent,
   TelemetrySample,
   TimeCompression,
@@ -31,6 +32,7 @@ export function angleDiffDeg(a: number, b: number): number {
 }
 
 export interface ScoringInput {
+  route: RouteTemplate;
   routeName: string;
   difficulty: DifficultyMode;
   altitudeMode: AltitudeMode;
@@ -69,6 +71,7 @@ function clamp(v: number, min: number, max: number): number {
 
 export function generateDebriefReport(input: ScoringInput): DebriefReport {
   const {
+    route,
     routeName,
     difficulty,
     altitudeMode,
@@ -92,17 +95,30 @@ export function generateDebriefReport(input: ScoringInput): DebriefReport {
   let hdgSafe = 0;
   let allSafe = 0;
   let criticalCount = 0;
+  let maxXtk = 0;
+  let sumXtk = 0;
+  let onCorridor = 0;
 
   for (const s of telemetry) {
     const aOk = s.altitudeFt >= 450 && s.altitudeFt <= 550;
     const spOk = s.groundSpeedKts >= 230 && s.groundSpeedKts <= 250;
     const hOk = Math.abs(angleDiffDeg(s.groundTrackDeg, s.plannedTrackDeg)) <= 10;
+    const absXtk = Math.abs(s.crossTrackNm ?? 0);
+    if (absXtk > maxXtk) maxXtk = absXtk;
+    sumXtk += absXtk;
+    if (absXtk <= 0.5) onCorridor++;
     if (aOk) altSafe++;
     if (spOk) spdSafe++;
     if (hOk) hdgSafe++;
     if (aOk && spOk && hOk) allSafe++;
     if (s.inCriticalAltitude) criticalCount++;
   }
+
+  const trackStats = {
+    maxCrossTrackNm: Number(maxXtk.toFixed(2)),
+    avgCrossTrackNm: telemetry.length ? Number((sumXtk / telemetry.length).toFixed(2)) : 0,
+    onCorridorPct: telemetry.length ? Math.round((onCorridor / telemetry.length) * 100) : 100,
+  };
 
   const altitudeSafePct = telemetry.length ? Math.round((altSafe / sampleCount) * 100) : 100;
   const speedSafePct = telemetry.length ? Math.round((spdSafe / sampleCount) * 100) : 100;
@@ -419,6 +435,7 @@ export function generateDebriefReport(input: ScoringInput): DebriefReport {
   }
 
   return {
+    route,
     routeName,
     difficulty,
     altitudeMode,
@@ -427,6 +444,7 @@ export function generateDebriefReport(input: ScoringInput): DebriefReport {
     completedBothLegs,
     overallScore,
     grade,
+    trackStats,
     aviateScore,
     navigateScore,
     communicateScore,

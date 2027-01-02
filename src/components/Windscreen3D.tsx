@@ -11,6 +11,7 @@ import {
   projectWorldPoint,
   type CameraBasis,
 } from '../engine/PrairieRenderer3D';
+import { buildRouteMapFeatures, type RouteMapFeatures } from '../engine/mapFeatures';
 import { angleDiffDeg } from '../engine/ScoringEngine';
 import type { SimEngine } from '../engine/SimEngine';
 import type { GeoPoint, SimSnapshot, WindscreenHazard } from '../engine/types';
@@ -129,6 +130,7 @@ export function Windscreen3D({
   const [draggingLook, setDraggingLook] = useState(false);
   const [inFovHazard, setInFovHazard] = useState<WindscreenHazard | null>(null);
   const inFovIdRef = useRef<string | null>(null);
+  const mapFeaturesRef = useRef<{ routeId: string; features: RouteMapFeatures } | null>(null);
 
   // Drag-to-free-look pointer state
   const pointerStateRef = useRef<{
@@ -317,7 +319,6 @@ export function Windscreen3D({
           }
 
           const leg = snap.route.legs[snap.legNumber - 1];
-          const leg1 = snap.route.legs[0];
 
           // Helper: project a 3D world polygon on the ground/sky plane
           const drawWorldPoly = (
@@ -399,135 +400,299 @@ export function Windscreen3D({
             ctx.restore();
           };
 
-          // ── Realistic 3D Visual Hack Point (IP) — Perpendicular Crossroads + Concrete Bridge + Grain Elevator ──
-          if (snap.legNumber === 1 && snap.legDistanceNm < 1.6) {
-            const ipLocal = geoToLocalXZ(leg1.startPoint, smoothLatRef.current, smoothLngRef.current);
-            const perpRad = (leg1.plannedTrackDeg + 90) * DEG2RAD;
-            const fwdRad = leg1.plannedTrackDeg * DEG2RAD;
-            const pxDir = Math.sin(perpRad);
-            const pzDir = -Math.cos(perpRad);
-            const fxDir = Math.sin(fwdRad);
-            const fzDir = -Math.cos(fwdRad);
+          // ── Shared 1:1 Geodetic Map-Reading Features (Lakes, Rivers, Highways, Railroads, Towns, Landmarks) ──
+          if (!mapFeaturesRef.current || mapFeaturesRef.current.routeId !== snap.route.id) {
+            mapFeaturesRef.current = {
+              routeId: snap.route.id,
+              features: buildRouteMapFeatures(snap.route),
+            };
+          }
+          const mapFeatures = mapFeaturesRef.current.features;
+          const acLat = smoothLatRef.current;
+          const acLng = smoothLngRef.current;
+          const MAX_DRAW_M = 9500;
 
-            // Wide perpendicular asphalt highway crossing (±1200 m across track)
-            const halfLen = 1200;
-            const halfRoadW = 16;
-            drawWorldPoly(
-              [
-                [ipLocal.x - pxDir * halfLen - fxDir * halfRoadW, 0.3, ipLocal.z - pzDir * halfLen - fzDir * halfRoadW],
-                [ipLocal.x + pxDir * halfLen - fxDir * halfRoadW, 0.3, ipLocal.z + pzDir * halfLen - fzDir * halfRoadW],
-                [ipLocal.x + pxDir * halfLen + fxDir * halfRoadW, 0.3, ipLocal.z + pzDir * halfLen + fzDir * halfRoadW],
-                [ipLocal.x - pxDir * halfLen + fxDir * halfRoadW, 0.3, ipLocal.z - pzDir * halfLen + fzDir * halfRoadW],
-              ],
-              '#3b4048',
-              '#e2e8f0',
-              1.0,
-            );
-
-            // High-contrast dashed white highway centerline segments
-            for (let m = -1080; m <= 1040; m += 95) {
+          // Helper: render a segmented 3D corridor ribbon (prevents near-plane polygon drop)
+          const drawRibbon = (
+            geoPts: GeoPoint[],
+            halfW: number,
+            y: number,
+            fill: string,
+            edgeColor?: string,
+            centerDash?: { color: string; width: number },
+          ) => {
+            for (let i = 1; i < geoPts.length; i++) {
+              const a = geoToLocalXZ(geoPts[i - 1], acLat, acLng);
+              const b = geoToLocalXZ(geoPts[i], acLat, acLng);
+              const dA = Math.hypot(a.x, a.z);
+              const dB = Math.hypot(b.x, b.z);
+              if (dA > MAX_DRAW_M && dB > MAX_DRAW_M) continue;
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const segLen = Math.hypot(dx, dz);
+              if (segLen < 1) continue;
+              const nx = (-dz / segLen) * halfW;
+              const nz = (dx / segLen) * halfW;
               drawWorldPoly(
                 [
-                  [ipLocal.x + pxDir * m, 0.6, ipLocal.z + pzDir * m],
-                  [ipLocal.x + pxDir * (m + 44), 0.6, ipLocal.z + pzDir * (m + 44)],
+                  [a.x - nx, y, a.z - nz],
+                  [a.x + nx, y, a.z + nz],
+                  [b.x + nx, y, b.z + nz],
+                  [b.x - nx, y, b.z - nz],
+                ],
+                fill,
+                edgeColor,
+                0.7,
+              );
+              if (centerDash && i % 2 === 1 && Math.min(dA, dB) < 6200) {
+                drawWorldPoly(
+                  [
+                    [a.x, y + 0.25, a.z],
+                    [b.x, y + 0.25, b.z],
+                  ],
+                  undefined,
+                  centerDash.color,
+                  centerDash.width,
+                );
+              }
+            }
+          };
+
+          // 1. Lakes (broad water body + tan shoreline)
+          for (const lk of mapFeatures.lakes) {
+            const lc = geoToLocalXZ(lk.center, acLat, acLng);
+            if (Math.hypot(lc.x, lc.z) > 10500) continue;
+            const poly3d: Array<[number, number, number]> = lk.polygon.map((gp) => {
+              const l = geoToLocalXZ(gp, acLat, acLng);
+              return [l.x, 0.22, l.z];
+            });
+            // Draw triangle fan around lake center so partial-edge clipping never deletes whole lake
+            const ctr: [number, number, number] = [lc.x, 0.22, lc.z];
+            for (let i = 0; i < poly3d.length; i++) {
+              const p1 = poly3d[i];
+              const p2 = poly3d[(i + 1) % poly3d.length];
+              drawWorldPoly([ctr, p1, p2], 'rgba(37, 99, 175, 0.78)');
+              drawWorldPoly([p1, p2], undefined, '#d6c7a1', 1.5);
+            }
+          }
+
+          // 2. Rivers & Creeks (blue water ribbon + shoreline highlight)
+          for (const rv of mapFeatures.rivers) {
+            drawRibbon(rv.points, rv.widthM * 0.5, 0.26, 'rgba(29, 111, 165, 0.86)', '#7dd3fc');
+          }
+
+          // 3. Highways & Secondary Grid Roads (dual lanes for divided TC Hwy 1!)
+          for (const rd of mapFeatures.roads) {
+            if (rd.kind === 'divided') {
+              drawRibbon(rd.points, rd.widthM * 0.55, 0.34, '#374151', '#e2e8f0', {
+                color: '#cbd5e1',
+                width: 1.8,
+              });
+              drawRibbon(rd.points, 2.2, 0.55, '#6b7280'); // median strip
+            } else if (rd.kind === 'highway') {
+              drawRibbon(rd.points, rd.widthM * 0.5, 0.32, '#3b4048', '#e2e8f0', {
+                color: 'rgba(248,250,252,0.9)',
+                width: 1.3,
+              });
+            } else {
+              drawRibbon(rd.points, rd.widthM * 0.48, 0.28, '#9ca3af', 'rgba(71,85,105,0.45)');
+            }
+          }
+
+          // 4. Railroads (gravel ballast + twin steel rails + wooden crossties < 2200 m)
+          for (const rr of mapFeatures.railroads) {
+            drawRibbon(rr.points, 7.5, 0.36, '#57534e', '#292524');
+            for (let i = 1; i < rr.points.length; i++) {
+              const a = geoToLocalXZ(rr.points[i - 1], acLat, acLng);
+              const b = geoToLocalXZ(rr.points[i], acLat, acLng);
+              const minD = Math.min(Math.hypot(a.x, a.z), Math.hypot(b.x, b.z));
+              if (minD > MAX_DRAW_M) continue;
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const segLen = Math.hypot(dx, dz);
+              if (segLen < 1) continue;
+              const nx = -dz / segLen;
+              const nz = dx / segLen;
+              // Twin steel rails
+              drawWorldPoly(
+                [
+                  [a.x - nx * 2.1, 0.55, a.z - nz * 2.1],
+                  [b.x - nx * 2.1, 0.55, b.z - nz * 2.1],
                 ],
                 undefined,
-                'rgba(248, 250, 252, 0.92)',
-                1.6,
+                '#1e293b',
+                1.2,
               );
-            }
-
-            // Concrete bridge/overpass deck right across the IP centerline
-            drawWorldPoly(
-              [
-                [ipLocal.x - pxDir * 36 - fxDir * 24, 1.8, ipLocal.z - pzDir * 36 - fzDir * 24],
-                [ipLocal.x + pxDir * 36 - fxDir * 24, 1.8, ipLocal.z + pzDir * 36 - fzDir * 24],
-                [ipLocal.x + pxDir * 36 + fxDir * 24, 1.8, ipLocal.z + pzDir * 36 + fzDir * 24],
-                [ipLocal.x - pxDir * 36 + fxDir * 24, 1.8, ipLocal.z - pzDir * 36 + fzDir * 24],
-              ],
-              '#e2ddd2',
-              '#57534e',
-              1.2,
-            );
-
-            // Tall red-and-white Saskatchewan prairie grain elevator (640 m right, cleanly visible outside panel at T-8!)
-            drawGrainElevator(ipLocal.x + pxDir * 640, ipLocal.z + pzDir * 640, 48, '#b9312a');
-
-            // High-contrast white farmstead + red barn flanking left of IP (640 m left, cleanly visible outside panel at T-8!)
-            const fx = ipLocal.x - pxDir * 640;
-            const fz = ipLocal.z - pzDir * 640;
-            const pFarm = projectWorldPoint(basis, fx, 0, fz);
-            const pFarmTop = projectWorldPoint(basis, fx, 26, fz);
-            if (pFarm && pFarmTop && pFarm.depthM < 6000) {
-              const sb = ndcToScreen(pFarm.ndcX, pFarm.ndcY, w, h);
-              const st = ndcToScreen(pFarmTop.ndcX, pFarmTop.ndcY, w, h);
-              const fh = Math.max(5, sb.y - st.y);
-              // Red barn
-              ctx.fillStyle = '#a8322a';
-              ctx.strokeStyle = '#331c18';
-              ctx.lineWidth = 1;
-              ctx.fillRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
-              ctx.strokeRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
-              // White roof peak
-              ctx.fillStyle = '#f8fafc';
-              ctx.beginPath();
-              ctx.moveTo(sb.x - fh * 1.25, st.y + fh * 0.28);
-              ctx.lineTo(sb.x, st.y);
-              ctx.lineTo(sb.x + fh * 1.25, st.y + fh * 0.28);
-              ctx.closePath();
-              ctx.fill();
-              ctx.stroke();
-              // Adjacent white farmhouse
-              ctx.fillStyle = '#f1f5f9';
-              ctx.fillRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
-              ctx.strokeRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
+              drawWorldPoly(
+                [
+                  [a.x + nx * 2.1, 0.55, a.z + nz * 2.1],
+                  [b.x + nx * 2.1, 0.55, b.z + nz * 2.1],
+                ],
+                undefined,
+                '#1e293b',
+                1.2,
+              );
+              // Visible wooden crossties inside 2200m
+              if (minD < 2200) {
+                for (let f = 0.2; f <= 0.85; f += 0.3) {
+                  const tx = a.x + dx * f;
+                  const tz = a.z + dz * f;
+                  drawWorldPoly(
+                    [
+                      [tx - nx * 3.6, 0.48, tz - nz * 3.6],
+                      [tx + nx * 3.6, 0.48, tz + nz * 3.6],
+                    ],
+                    undefined,
+                    '#44403c',
+                    1.0,
+                  );
+                }
+              }
             }
           }
 
-          // ── Realistic GS Checkpoint Concrete Crossing & TP Water Tower / Grain Terminal ──
-          if (snap.legDistanceNm > 3.2 && snap.legDistanceNm < 8.0) {
-            const gsLocal = geoToLocalXZ(leg.gsPoint, smoothLatRef.current, smoothLngRef.current);
-            const perpRad = (leg.plannedTrackDeg + 90) * DEG2RAD;
-            const pxDir = Math.sin(perpRad);
-            const pzDir = -Math.cos(perpRad);
-            drawWorldPoly(
-              [
-                [gsLocal.x - pxDir * 420, 0.4, gsLocal.z - pzDir * 420],
-                [gsLocal.x + pxDir * 420, 0.4, gsLocal.z + pzDir * 420],
-              ],
-              undefined,
-              '#9ca3af',
-              3.0,
-            );
-            drawGrainElevator(gsLocal.x - pxDir * 85, gsLocal.z - pzDir * 85, 22, '#64748b');
-          }
-
-          if (snap.legDistanceNm > 8.0) {
-            const tpLocal = geoToLocalXZ(leg.endPoint, smoothLatRef.current, smoothLngRef.current);
-            // Tall white municipal water tower / elevator at TP1/TP2
-            const pBase = projectWorldPoint(basis, tpLocal.x, 0, tpLocal.z);
-            const pTop = projectWorldPoint(basis, tpLocal.x, 34, tpLocal.z);
-            if (pBase && pTop && pBase.depthM < 8500) {
+          // 5. Towns & Villages (light town grid pad + deterministic 3D pitched-roof buildings)
+          for (const tw of mapFeatures.towns) {
+            const tc = geoToLocalXZ(tw.center, acLat, acLng);
+            const tDist = Math.hypot(tc.x, tc.z);
+            if (tDist > MAX_DRAW_M) continue;
+            const poly3d: Array<[number, number, number]> = tw.polygon.map((gp) => {
+              const l = geoToLocalXZ(gp, acLat, acLng);
+              return [l.x, 0.24, l.z];
+            });
+            drawWorldPoly(poly3d, 'rgba(148, 140, 126, 0.55)', '#64748b', 0.9);
+            const bldgCount = tw.size === 'town' ? 9 : 5;
+            const spread = tw.size === 'town' ? 290 : 165;
+            for (let b = 0; b < bldgCount; b++) {
+              const ang = (b / bldgCount) * Math.PI * 2 + tw.center.lat * 13;
+              const rad = spread * (0.28 + ((b * 37) % 10) * 0.068);
+              const bx = tc.x + Math.cos(ang) * rad;
+              const bz = tc.z + Math.sin(ang) * rad;
+              const bh = b % 3 === 0 ? 15 : 10;
+              const pBase = projectWorldPoint(basis, bx, 0, bz);
+              const pTop = projectWorldPoint(basis, bx, bh, bz);
+              if (!pBase || !pTop || pBase.depthM > 8000) continue;
               const sb = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
               const st = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
-              const pxH = Math.max(5, sb.y - st.y);
-              ctx.save();
-              ctx.strokeStyle = '#64748b';
-              ctx.lineWidth = Math.max(1, pxH * 0.05);
-              ctx.beginPath();
-              ctx.moveTo(sb.x - pxH * 0.14, sb.y);
-              ctx.lineTo(st.x - pxH * 0.08, st.y + pxH * 0.28);
-              ctx.moveTo(sb.x + pxH * 0.14, sb.y);
-              ctx.lineTo(st.x + pxH * 0.08, st.y + pxH * 0.28);
-              ctx.stroke();
-              ctx.fillStyle = '#f8fafc';
-              ctx.strokeStyle = '#475569';
-              ctx.lineWidth = 1;
-              ctx.beginPath();
-              ctx.ellipse(st.x, st.y + pxH * 0.18, Math.max(3, pxH * 0.22), Math.max(2.5, pxH * 0.16), 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.stroke();
-              ctx.restore();
+              const pxH = Math.max(3, sb.y - st.y);
+              const bw = pxH * (b % 2 === 0 ? 1.8 : 1.3);
+              ctx.fillStyle = b % 3 === 0 ? '#e2e8f0' : b % 2 === 0 ? '#d6d3d1' : '#cbd5e1';
+              ctx.strokeStyle = '#334155';
+              ctx.lineWidth = 0.7;
+              ctx.fillRect(sb.x - bw / 2, st.y, bw, pxH);
+              ctx.strokeRect(sb.x - bw / 2, st.y, bw, pxH);
+              // Roof cap
+              ctx.fillStyle = b % 4 === 0 ? '#991b1b' : '#475569';
+              ctx.fillRect(sb.x - bw / 2 - 1, st.y - 1.5, bw + 2, 2.5);
+            }
+          }
+
+          // 6. Obvious IP / GS / TP Point Landmarks
+          for (const lm of mapFeatures.landmarks) {
+            const l = geoToLocalXZ(lm.point, acLat, acLng);
+            const dist = Math.hypot(l.x, l.z);
+            if (dist > 8500) continue;
+
+            if (lm.kind === 'elevator' || lm.kind === 'siloCluster') {
+              drawGrainElevator(l.x, l.z, lm.heightM, lm.kind === 'elevator' ? '#b9312a' : '#64748b');
+            } else if (lm.kind === 'waterTower') {
+              const pBase = projectWorldPoint(basis, l.x, 0, l.z);
+              const pTop = projectWorldPoint(basis, l.x, lm.heightM, l.z);
+              if (pBase && pTop && pBase.depthM < 8500) {
+                const sb = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
+                const st = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
+                const pxH = Math.max(5, sb.y - st.y);
+                ctx.save();
+                ctx.strokeStyle = '#475569';
+                ctx.lineWidth = Math.max(1, pxH * 0.055);
+                ctx.beginPath();
+                ctx.moveTo(sb.x - pxH * 0.16, sb.y);
+                ctx.lineTo(st.x - pxH * 0.08, st.y + pxH * 0.28);
+                ctx.moveTo(sb.x + pxH * 0.16, sb.y);
+                ctx.lineTo(st.x + pxH * 0.08, st.y + pxH * 0.28);
+                ctx.stroke();
+                ctx.fillStyle = '#f8fafc';
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.ellipse(st.x, st.y + pxH * 0.18, Math.max(3, pxH * 0.24), Math.max(2.5, pxH * 0.18), 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.restore();
+              }
+            } else if (lm.kind === 'bridge' || lm.kind === 'dam') {
+              const perpRad = (lm.bearingDeg + 90) * DEG2RAD;
+              const fwdRad = lm.bearingDeg * DEG2RAD;
+              const pxDir = Math.sin(perpRad);
+              const pzDir = -Math.cos(perpRad);
+              const fxDir = Math.sin(fwdRad);
+              const fzDir = -Math.cos(fwdRad);
+              const spanHalf = lm.kind === 'dam' ? 95 : 40;
+              const depthHalf = lm.kind === 'dam' ? 30 : 24;
+              drawWorldPoly(
+                [
+                  [l.x - pxDir * spanHalf - fxDir * depthHalf, 1.9, l.z - pzDir * spanHalf - fzDir * depthHalf],
+                  [l.x + pxDir * spanHalf - fxDir * depthHalf, 1.9, l.z + pzDir * spanHalf - fzDir * depthHalf],
+                  [l.x + pxDir * spanHalf + fxDir * depthHalf, 1.9, l.z + pzDir * spanHalf + fzDir * depthHalf],
+                  [l.x - pxDir * spanHalf + fxDir * depthHalf, 1.9, l.z - pzDir * spanHalf + fzDir * depthHalf],
+                ],
+                lm.kind === 'dam' ? '#cbd5e1' : '#e2ddd2',
+                '#475569',
+                1.2,
+              );
+            } else if (lm.kind === 'potash') {
+              const pBase = projectWorldPoint(basis, l.x, 0, l.z);
+              const pTop = projectWorldPoint(basis, l.x, lm.heightM, l.z);
+              if (pBase && pTop && pBase.depthM < 8500) {
+                const sb = ndcToScreen(pBase.ndcX, pBase.ndcY, w, h);
+                const st = ndcToScreen(pTop.ndcX, pTop.ndcY, w, h);
+                const pxH = Math.max(5, sb.y - st.y);
+                ctx.fillStyle = '#e5e7eb';
+                ctx.strokeStyle = '#475569';
+                ctx.lineWidth = 1;
+                ctx.fillRect(sb.x - pxH * 0.9, sb.y - pxH * 0.55, pxH * 1.8, pxH * 0.55);
+                ctx.strokeRect(sb.x - pxH * 0.9, sb.y - pxH * 0.55, pxH * 1.8, pxH * 0.55);
+                // Industrial stack
+                ctx.fillStyle = '#9ca3af';
+                ctx.fillRect(sb.x + pxH * 0.5, st.y, Math.max(2, pxH * 0.16), pxH);
+                ctx.strokeRect(sb.x + pxH * 0.5, st.y, Math.max(2, pxH * 0.16), pxH);
+              }
+            } else if (lm.kind === 'solarArray') {
+              drawWorldPoly(
+                [
+                  [l.x - 110, 0.5, l.z - 65],
+                  [l.x + 110, 0.5, l.z - 65],
+                  [l.x + 110, 0.5, l.z + 65],
+                  [l.x - 110, 0.5, l.z + 65],
+                ],
+                'rgba(30, 58, 138, 0.82)',
+                '#93c5fd',
+                1.0,
+              );
+            } else if (lm.kind === 'farmstead') {
+              const pFarm = projectWorldPoint(basis, l.x, 0, l.z);
+              const pFarmTop = projectWorldPoint(basis, l.x, lm.heightM, l.z);
+              if (pFarm && pFarmTop && pFarm.depthM < 6500) {
+                const sb = ndcToScreen(pFarm.ndcX, pFarm.ndcY, w, h);
+                const st = ndcToScreen(pFarmTop.ndcX, pFarmTop.ndcY, w, h);
+                const fh = Math.max(5, sb.y - st.y);
+                ctx.fillStyle = '#a8322a';
+                ctx.strokeStyle = '#331c18';
+                ctx.lineWidth = 1;
+                ctx.fillRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
+                ctx.strokeRect(sb.x - fh * 1.15, st.y + fh * 0.25, fh * 2.3, fh * 0.75);
+                ctx.fillStyle = '#f8fafc';
+                ctx.beginPath();
+                ctx.moveTo(sb.x - fh * 1.25, st.y + fh * 0.28);
+                ctx.lineTo(sb.x, st.y);
+                ctx.lineTo(sb.x + fh * 1.25, st.y + fh * 0.28);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#f1f5f9';
+                ctx.fillRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
+                ctx.strokeRect(sb.x - fh * 2.25, sb.y - fh * 0.55, fh * 0.9, fh * 0.55);
+              }
             }
           }
 
